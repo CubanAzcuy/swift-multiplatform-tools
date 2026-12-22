@@ -1,7 +1,8 @@
 #!/bin/bash
 # compose-android: builds and runs a MetalCompose app on Android. `compose-android help` lists the commands.
 set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF=${BASH_SOURCE[0]}; while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case $L in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
+HERE=$(cd "$(dirname "$SELF")" && pwd)
 SWIFT_VERSION=${SWIFT_VERSION:-6.4.4}
 SWIFT_SDK=${SWIFT_SDK:-swift-$SWIFT_VERSION-RELEASE_android}
 MIN_SDK=29
@@ -70,7 +71,13 @@ find_app() {
   [ -n "$TOOLS" ] && [ -d "$SDK" ] || { check || true; exit 1; }
 }
 pick_device() {
-  [ -n "$DEVICE" ] && return
+  if [ -n "$DEVICE" ]; then
+    case $("$ADB" -s "$DEVICE" get-state 2>&1) in
+      device) return ;;
+      *unauthorized*) die "$DEVICE asks on its screen whether to trust this computer. Accept it, then try again." ;;
+      *) die "$DEVICE is not connected." ;;
+    esac
+  fi
   local all; all=$("$ADB" devices | awk '/device$/{print $1}'); [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
   [ "$(echo "$all" | wc -l)" -eq 1 ] || die "More than one phone is connected. Add one of these:
 $(echo "$all" | sed 's/^/  --device /')"
