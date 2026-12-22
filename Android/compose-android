@@ -33,6 +33,7 @@ NDK=${ANDROID_NDK_HOME:-}
 export ANDROID_NDK_HOME=$NDK
 TOOLS=$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/ 2>/dev/null | head -1 | sed 's#/$##' || true)
 ADB=$SDK/platform-tools/adb
+CACHE=$([ -d ~/Library/Caches ] && echo ~/Library/Caches || echo "${XDG_CACHE_HOME:-$HOME/.cache}")/compose-android
 SWIFTLY=$(command -v swiftly || true); [ -n "$SWIFTLY" ] || { [ -x ~/.swiftly/bin/swiftly ] && SWIFTLY=~/.swiftly/bin/swiftly; } || true
 if [ -z "${JAVA_HOME:-}" ]; then
   for d in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" /opt/android-studio/jbr ~/android-studio/jbr; do [ -d "$d" ] && export JAVA_HOME=$d && break; done
@@ -80,13 +81,26 @@ abi() {   # the phone's processor, or the usual one
   [ -z "$DEVICE" ] || ABI=$("$ADB" -s "$DEVICE" shell getprop ro.product.cpu.abi | tr -d '\r')
   case $ABI in arm64-v8a) TRIPLE=aarch64 ;; x86_64) TRIPLE=x86_64 ;; *) die "This phone's processor ($ABI) is not supported; 64-bit phones are." ;; esac
 }
+# The @Composable compiler plugin, built once per computer (and again when it or Swift changes): it takes minutes.
+macros() {
+  local source=$HERE/../../Sources/MetalComposeMacros stamp
+  stamp="$SWIFT_VERSION $(cat "$source"/*.swift | cksum)"; MACROS=$CACHE/MetalComposeMacros
+  [ -x "$MACROS" ] && [ "$(cat "$MACROS.version" 2>/dev/null)" = "$stamp" ] && return
+  mkdir -p "$CACHE"; say "Building the @Composable plugin. Only the first time; a few minutes."
+  local dir=$CACHE/plugin-build
+  (PACKAGE=$HERE/../..; unset METALCOMPOSE_MACROS; swift_ build --target MetalComposeRuntime -c debug --scratch-path "$dir") >"$CACHE/plugin.log" 2>&1 || { grep error "$CACHE/plugin.log" | head -5; die "That failed. Everything it said: $CACHE/plugin.log"; }
+  local made; made=$(find "$dir" \( -name MetalComposeMacros -o -name MetalComposeMacros-tool \) -type f -perm -u+x ! -path '*.dSYM*' | head -1)
+  [ -n "$made" ] || die "The plugin was not where it should be, in $dir"
+  cp "$made" "$MACROS.new"; mv "$MACROS.new" "$MACROS"; echo "$stamp" >"$MACROS.version"; rm -rf "$dir"
+}
 build() {
-  abi
+  abi; macros; export METALCOMPOSE_MACROS=$MACROS
   local jni=$GRADLE/app/src/main/jniLibs so log=$PACKAGE/.build/compose-android.log
   mkdir -p "$PACKAGE/.build" "$jni/$ABI"; say "Swift ($ABI)"
   # Exclusivity checks and the regex module are left out: together 1.5 MB, and speed in every property access.
   local flags=(--product "$PRODUCT" -c release --static-swift-stdlib --swift-sdk "$SWIFT_SDK" --triple "$TRIPLE-unknown-linux-android$MIN_SDK"
-    -Xswiftc -enforce-exclusivity=unchecked -Xswiftc -disable-implicit-string-processing-module-import)
+    -Xswiftc -enforce-exclusivity=unchecked -Xswiftc -disable-implicit-string-processing-module-import
+    -Xswiftc -load-plugin-executable -Xswiftc "$MACROS#MetalComposeMacros")
   if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
     grep -E 'error:|^Error' "$log" | sort -u | head -40 || true; die "The Swift build failed. Everything it said: $log"
   fi
@@ -111,8 +125,10 @@ build() {
 run() {
   pick_device; build
   say "Installing on $DEVICE"; "$ADB" -s "$DEVICE" install -r "$APK" | tail -1; "$ADB" -s "$DEVICE" logcat -b crash -c || true
+  "$ADB" -s "$DEVICE" shell 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard'
   "$ADB" -s "$DEVICE" shell am start -n "$APP_ID/$ACTIVITY" >/dev/null; sleep 2
   if [ -n "$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r')" ]; then say "Running. compose-android logs shows what it prints."
+    if "$ADB" -s "$DEVICE" shell dumpsys window | grep -qE 'mCurrentFocus=.*(Bouncer|NotificationShade)'; then echo "The phone is locked: unlock it to see the app."; fi
   else crash; die "The app stopped right after it started. Above is why."; fi
 }
 logs() {
@@ -136,10 +152,15 @@ new() {
   local library; library=$(cd "$HERE/../.." && pwd)
   esc() { printf '%s' "$1" | sed -e 's/[&|\\]/\\&/g'; }
   find "$TARGET" -type f ! -name '*.jar' -print0 | while IFS= read -r -d '' f; do
-    sed -e "s|__PRODUCT__|$product|g" -e "s|__NAME__|$(esc "$name")|g" -e "s|__ID__|$id|g" -e "s|__LIBRARY__|$(esc "$library")|g" -e "s|__TOOL__|$(esc "$HERE/compose-android")|g" -e "s|__SDK__|$SWIFT_SDK|g" -e "s|__SWIFT__|$SWIFT_VERSION|g" "$f" >"$f.new"
+    local shown=$name
+    case $f in
+      *.xml) shown=$(printf '%s' "$name" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/"/\&quot;/g') ;;
+      *.swift) shown=$(printf '%s' "$name" | sed -e 's/[\"]/\\&/g') ;;
+    esac
+    sed -e "s|__PRODUCT__|$product|g" -e "s|__NAME__|$(esc "$shown")|g" -e "s|__ID__|$id|g" -e "s|__LIBRARY__|$(esc "$library")|g" -e "s|__TOOL__|$(esc "$HERE/compose-android")|g" -e "s|__MACROS__|$(esc "$CACHE/MetalComposeMacros")|g" -e "s|__SDK__|$SWIFT_SDK|g" -e "s|__SWIFT__|$SWIFT_VERSION|g" "$f" >"$f.new"
     [ ! -x "$f" ] || chmod +x "$f.new"; mv "$f.new" "$f"
   done
-  say "Made $TARGET"; echo "  cd $TARGET"; echo "  $HERE/compose-android run        (or open the folder in VS Code and press Cmd-Shift-B)"
+  say "Made $TARGET"; echo "  cd \"$TARGET\""; echo "  \"$HERE/compose-android\" run        (or open the folder in VS Code and press Cmd-Shift-B)"
 }
 
 COMMAND=${1:-help}; [ $# -gt 0 ] && shift
