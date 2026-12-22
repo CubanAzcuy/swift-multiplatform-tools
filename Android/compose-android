@@ -1,0 +1,155 @@
+#!/bin/bash
+# compose-android: builds and runs a MetalCompose app on Android. `compose-android help` lists the commands.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SWIFT_VERSION=${SWIFT_VERSION:-6.4.4}
+SWIFT_SDK=${SWIFT_SDK:-swift-$SWIFT_VERSION-RELEASE_android}
+MIN_SDK=29
+
+usage() { cat <<'T'
+compose-android <command>
+
+  check              looks for everything a build needs, and says how to get what is missing
+  new <folder>       makes a new app there    (--name "My App"  --id com.example.myapp)
+  build              builds the app in this folder
+  run                builds it, installs it and starts it
+  logs               shows what the app prints, until Ctrl-C
+  crash              the last crash, with Swift function names and lines
+  clean              deletes this app's build files
+
+  --device <serial>  which phone, when more than one is connected
+  --release          the small, fast version you would ship (signed with the debug key)
+T
+}
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
+
+# --- tools
+SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+if [ -z "$SDK" ]; then for d in ~/Library/Android/sdk ~/Android/Sdk; do [ -d "$d" ] && SDK=$d && break; done; fi
+export ANDROID_HOME=$SDK
+NDK=${ANDROID_NDK_HOME:-}
+[ -n "$NDK" ] || NDK=$(ls -d "$SDK"/ndk/*/ 2>/dev/null | sort -V | tail -1 | sed 's#/$##' || true)
+export ANDROID_NDK_HOME=$NDK
+TOOLS=$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/ 2>/dev/null | head -1 | sed 's#/$##' || true)
+ADB=$SDK/platform-tools/adb
+SWIFTLY=$(command -v swiftly || true); [ -n "$SWIFTLY" ] || { [ -x ~/.swiftly/bin/swiftly ] && SWIFTLY=~/.swiftly/bin/swiftly; } || true
+if [ -z "${JAVA_HOME:-}" ]; then
+  for d in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" /opt/android-studio/jbr ~/android-studio/jbr; do [ -d "$d" ] && export JAVA_HOME=$d && break; done
+fi
+# From the package's folder: swiftly fails in a folder that holds one called "swift".
+swift_() { (cd "${PACKAGE:-$HERE}" && if [ -n "$SWIFTLY" ]; then "$SWIFTLY" run swift "$@" "+$SWIFT_VERSION"; else swift "$@"; fi); }
+
+check() {
+  local bad=0
+  row() { if [ "$1" = ok ]; then printf '  \033[32m✓\033[0m %s\n' "$2"; else printf '  \033[31m✗\033[0m %s\n      %s\n' "$2" "$3"; bad=1; fi; }
+  say "What a build needs"
+  if swift_ --version 2>/dev/null | grep -q "version $SWIFT_VERSION"; then row ok "Swift $SWIFT_VERSION"
+  else row no "Swift $SWIFT_VERSION" "Install swiftly from https://swift.org/install, then: swiftly install $SWIFT_VERSION"; fi
+  if swift_ sdk list 2>/dev/null | grep -q "$SWIFT_SDK"; then row ok "Swift SDK for Android"
+  else row no "Swift SDK for Android ($SWIFT_SDK)" "See https://swift.org/install under \"Swift SDK for Android\"; it is one 'swift sdk install' line."; fi
+  if [ -d "$SDK/platform-tools" ]; then row ok "Android SDK  $SDK"; else row no "Android SDK" "Install Android Studio and open it once, or set ANDROID_HOME."; fi
+  if [ -n "$TOOLS" ]; then row ok "Android NDK  $(basename "$NDK")"; else row no "Android NDK" "Android Studio > Settings > Android SDK > SDK Tools > NDK (Side by side)."; fi
+  if [ -x "${JAVA_HOME:-}/bin/java" ]; then row ok "Java  $JAVA_HOME"; else row no "Java" "It comes with Android Studio. Otherwise set JAVA_HOME."; fi
+  if [ -x "$ADB" ]; then
+    local n; n=$("$ADB" devices | grep -c 'device$' || true)
+    if [ "$n" -gt 0 ]; then row ok "Phone or emulator: $("$ADB" devices | awk '/device$/{printf "%s ", $1}')"
+    else printf '  \033[33m–\033[0m No phone connected\n      Only needed for run. Turn on USB debugging, plug it in, and accept the question on its screen.\n'; fi
+  fi
+  [ $bad = 0 ] && say "Ready." || { say "Something is missing."; return 1; }
+}
+
+# --- the app in this folder
+property() { sed -n "s/^$1=//p" "$ROOT/compose.properties" | head -1; }
+find_app() {
+  ROOT=$PWD
+  while [ ! -f "$ROOT/compose.properties" ]; do [ "$ROOT" = / ] && die "No app here: this folder has no compose.properties. Make one with: compose-android new MyApp"; ROOT=$(dirname "$ROOT"); done
+  PRODUCT=$(property product); APP_ID=$(property id); ACTIVITY=$(property activity)
+  PACKAGE=$ROOT/$(property package); GRADLE=$ROOT/$(property gradle)
+  [ -n "$TOOLS" ] && [ -d "$SDK" ] || { check || true; exit 1; }
+}
+pick_device() {
+  [ -n "$DEVICE" ] && return
+  local all; all=$("$ADB" devices | awk '/device$/{print $1}'); [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
+  [ "$(echo "$all" | wc -l)" -eq 1 ] || die "More than one phone is connected. Add one of these:
+$(echo "$all" | sed 's/^/  --device /')"
+  DEVICE=$all
+}
+abi() {   # the phone's processor, or the usual one
+  ABI=arm64-v8a
+  [ -z "$DEVICE" ] || ABI=$("$ADB" -s "$DEVICE" shell getprop ro.product.cpu.abi | tr -d '\r')
+  case $ABI in arm64-v8a) TRIPLE=aarch64 ;; x86_64) TRIPLE=x86_64 ;; *) die "This phone's processor ($ABI) is not supported; 64-bit phones are." ;; esac
+}
+build() {
+  abi
+  local jni=$GRADLE/app/src/main/jniLibs so log=$PACKAGE/.build/compose-android.log
+  mkdir -p "$PACKAGE/.build" "$jni/$ABI"; say "Swift ($ABI)"
+  # Exclusivity checks and the regex module are left out: together 1.5 MB, and speed in every property access.
+  local flags=(--product "$PRODUCT" -c release --static-swift-stdlib --swift-sdk "$SWIFT_SDK" --triple "$TRIPLE-unknown-linux-android$MIN_SDK"
+    -Xswiftc -enforce-exclusivity=unchecked -Xswiftc -disable-implicit-string-processing-module-import)
+  if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
+    grep -E 'error:|^Error' "$log" | sort -u | head -40 || true; die "The Swift build failed. Everything it said: $log"
+  fi
+  grep -E '^/.*warning:' "$log" | grep -v "/Sources/MetalCompose" | sort -u | head -20 || true
+  so=$(swift_ build "${flags[@]}" --show-bin-path 2>/dev/null | tail -1)/lib$PRODUCT.so
+  [ -f "$so" ] || die "The Swift build made no lib$PRODUCT.so. Is \"$PRODUCT\" a dynamic library product in Package.swift?"
+  "$TOOLS/bin/llvm-nm" -D --defined-only "$so" | grep -q Java_dev_metalcompose || die "Android could not call into lib$PRODUCT.so: nothing in it is public."
+  mkdir -p "$PACKAGE/.build/symbols/$ABI"; cp "$so" "$PACKAGE/.build/symbols/$ABI/libComposeApp.so"
+  find "$jni" -name '*.so' -delete
+  "$TOOLS/bin/llvm-strip" --strip-all -o "$jni/$ABI/libComposeApp.so" "$so"
+  "$TOOLS/bin/llvm-strip" --strip-unneeded -o "$jni/$ABI/libc++_shared.so" "$TOOLS/sysroot/usr/lib/$TRIPLE-linux-android/libc++_shared.so"
+  say "Android app"
+  local kind=debug; [ "$RELEASE" = 1 ] && kind=release
+  local g=gradle; [ -x "$GRADLE/gradlew" ] && g=./gradlew
+  local task=:app:assembleDebug; [ $kind = debug ] || task=:app:assembleRelease
+  if ! (cd "$GRADLE" && $g -q $task) >"$log.gradle" 2>&1; then
+    grep -E '^e: |^ERROR|error:|^> |went wrong' "$log.gradle" | head -30 || tail -30 "$log.gradle"; die "The Android build failed. Everything it said: $log.gradle"
+  fi
+  APK=$GRADLE/app/build/outputs/apk/$kind/app-$kind.apk
+  say "Built $APK ($(du -h "$APK" | cut -f1 | tr -d ' '))"
+}
+run() {
+  pick_device; build
+  say "Installing on $DEVICE"; "$ADB" -s "$DEVICE" install -r "$APK" | tail -1; "$ADB" -s "$DEVICE" logcat -b crash -c || true
+  "$ADB" -s "$DEVICE" shell am start -n "$APP_ID/$ACTIVITY" >/dev/null; sleep 2
+  if [ -n "$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r')" ]; then say "Running. compose-android logs shows what it prints."
+  else crash; die "The app stopped right after it started. Above is why."; fi
+}
+logs() {
+  pick_device; local pid; pid=$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r' || true); [ -n "$pid" ] || die "The app is not running."
+  "$ADB" -s "$DEVICE" logcat -v tag --pid="$pid" Swift:V AndroidRuntime:E libc:F '*:S'
+}
+crash() {
+  pick_device; local a; a=$("$ADB" -s "$DEVICE" shell getprop ro.product.cpu.abi | tr -d '\r')
+  local out; out=$("$ADB" -s "$DEVICE" logcat -d -b crash | "$NDK/ndk-stack" -sym "$PACKAGE/.build/symbols/$a" 2>/dev/null || true)
+  [ -n "$out" ] || out=$("$ADB" -s "$DEVICE" logcat -d -b crash -v tag | sed "s#^E/AndroidRuntime: ##" | head -25)
+  [ -n "$out" ] && echo "$out" | "$(command -v swift-demangle || echo cat)" | head -60 || say "No crash found."
+}
+new() {
+  [ -n "$TARGET" ] || die "Where? compose-android new MyApp"
+  [ ! -e "$TARGET" ] || die "$TARGET exists already."
+  local folder; folder=$(basename "$TARGET"); local product; product=$(echo "$folder" | tr -cd 'A-Za-z0-9'); [[ $product =~ ^[A-Za-z] ]] || die "The folder's name has to start with a letter."
+  local name=${NAME:-$folder} id=${ID:-com.example.$(echo "$product" | tr 'A-Z' 'a-z')}
+  [[ $id =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]] || die "$id is not a valid app id. Use lowercase words with dots, such as com.example.myapp"
+  mkdir -p "$TARGET"; cp -R "$HERE/template/." "$TARGET/"; TARGET=$(cd "$TARGET" && pwd)
+  mv "$TARGET/Sources/__PRODUCT__" "$TARGET/Sources/$product"
+  local library; library=$(cd "$HERE/../.." && pwd)
+  esc() { printf '%s' "$1" | sed -e 's/[&|\\]/\\&/g'; }
+  find "$TARGET" -type f ! -name '*.jar' -print0 | while IFS= read -r -d '' f; do
+    sed -e "s|__PRODUCT__|$product|g" -e "s|__NAME__|$(esc "$name")|g" -e "s|__ID__|$id|g" -e "s|__LIBRARY__|$(esc "$library")|g" -e "s|__TOOL__|$(esc "$HERE/compose-android")|g" -e "s|__SDK__|$SWIFT_SDK|g" -e "s|__SWIFT__|$SWIFT_VERSION|g" "$f" >"$f.new"
+    [ ! -x "$f" ] || chmod +x "$f.new"; mv "$f.new" "$f"
+  done
+  say "Made $TARGET"; echo "  cd $TARGET"; echo "  $HERE/compose-android run        (or open the folder in VS Code and press Cmd-Shift-B)"
+}
+
+COMMAND=${1:-help}; [ $# -gt 0 ] && shift
+DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; TARGET=; NAME=; ID=
+while [ $# -gt 0 ]; do case $1 in
+  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
+  -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
+esac; done
+case $COMMAND in
+  check) check ;; new) new ;; build) find_app; build ;; run) find_app; run ;; logs) find_app; logs ;; crash) find_app; crash ;;
+  clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
+  help|-h|--help) usage ;; *) usage; exit 1 ;;
+esac
