@@ -14,11 +14,12 @@ compose-android <command>
   new <folder>       makes a new app there    (--name "My App"  --id com.example.myapp)
   build              builds the app in this folder
   run                builds it, installs it and starts it
+  device             picks the phone to use from now on, when more than one is connected
   logs               shows what the app prints, until Ctrl-C
   crash              the last crash, with Swift function names and lines
   clean              deletes this app's build files
 
-  --device <serial>  which phone, when more than one is connected
+  --device <serial>  which phone, just this once
   --release          the small, fast version you would ship (signed with the debug key)
 T
 }
@@ -78,15 +79,35 @@ pick_device() {
       *) die "$DEVICE is not connected." ;;
     esac
   fi
-  local all; all=$("$ADB" devices | awk '/device$/{print $1}'); [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
-  # Several: the one on the USB cable, so a TV or phone on Wi-Fi is only used when it is asked for.
+  local all; all=$(connected); [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
+  DEVICE=$(picked "$all"); [ -z "$DEVICE" ] || { say "Using $(name "$DEVICE"). compose-android device picks another."; return; }
   if [ "$(echo "$all" | wc -l)" -gt 1 ]; then
+    if [ -t 0 ] && [ -t 1 ]; then choose; return; fi
+    # Nobody to ask: the one on the USB cable, so a TV or phone on Wi-Fi is only used when it is asked for.
     local usb; usb=$(echo "$all" | grep -vE ':[0-9]+$|^emulator-|_adb-tls-connect' || true)
-    if [ -n "$usb" ] && [ "$(echo "$usb" | wc -l)" -eq 1 ]; then all=$usb; say "Using $usb, the one on USB. --device picks another."; fi
+    if [ -n "$usb" ] && [ "$(echo "$usb" | wc -l)" -eq 1 ]; then all=$usb; say "Using $usb, the one on USB. compose-android device picks another."; fi
   fi
-  [ "$(echo "$all" | wc -l)" -eq 1 ] || die "More than one phone is connected. Add one of these:
+  [ "$(echo "$all" | wc -l)" -eq 1 ] || die "More than one phone is connected. Pick one with: compose-android device. Or add one of these:
 $(echo "$all" | sed 's/^/  --device /')"
   DEVICE=$all
+}
+connected() { "$ADB" devices | awk '/device$/{print $1}'; }
+name() { "$ADB" devices -l | awk -v d="$1" '$1==d{for(i=3;i<=NF;i++) if($i ~ /^model:/){m=substr($i,7); gsub("_"," ",m)}; print (m==""?d:m " (" d ")")}'; }
+hardware() { "$ADB" -s "$1" shell getprop ro.serialno </dev/null 2>/dev/null | tr -d '\r'; }
+# The phone picked before, if it is here. On Wi-Fi its address changes, so it is also known by its own number.
+picked() {
+  [ -f "$CACHE/device" ] || return 0
+  local serial id d; read -r serial id <"$CACHE/device" || true
+  if echo "$1" | grep -qxF "$serial"; then echo "$serial"; return; fi
+  for d in $1; do if [ -n "$id" ] && [ "$(hardware "$d")" = "$id" ]; then echo "$d"; return; fi; done
+}
+choose() {
+  local all d n=0 answer; all=$(connected); [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
+  say "Which phone?"; for d in $all; do n=$((n+1)); echo "  $n  $(name "$d")"; done
+  printf 'Number: '; read -r answer || true
+  case $answer in ''|*[!0-9]*) die "That was not a number." ;; esac
+  DEVICE=$(echo "$all" | sed -n "${answer}p"); [ "$answer" -gt 0 ] && [ -n "$DEVICE" ] || die "There is no number $answer."
+  mkdir -p "$CACHE"; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device"; say "From now on: $(name "$DEVICE")"
 }
 abi() {   # the phone's processor, or the usual one
   ABI=arm64-v8a
@@ -128,6 +149,8 @@ build() {
   local kind=debug; [ "$RELEASE" = 1 ] && kind=release
   local g=gradle; [ -x "$GRADLE/gradlew" ] && g=./gradlew
   local task=:app:assembleDebug; [ $kind = debug ] || task=:app:assembleRelease
+  # Packed anew each time: updating the old file leaves holes in it as big as the library.
+  rm -f "$GRADLE/app/build/outputs/apk/$kind/app-$kind.apk"
   if ! (cd "$GRADLE" && $g -q $task) >"$log.gradle" 2>&1; then
     grep -E '^e: |^ERROR|error:|^> |went wrong' "$log.gradle" | head -30 || tail -30 "$log.gradle"; die "The Android build failed. Everything it said: $log.gradle"
   fi
@@ -182,7 +205,7 @@ while [ $# -gt 0 ]; do case $1 in
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 case $COMMAND in
-  check) check ;; new) new ;; build) find_app; build ;; run) find_app; run ;; logs) find_app; logs ;; crash) find_app; crash ;;
+  check) check ;; device) choose ;; new) new ;; build) find_app; build ;; run) find_app; run ;; logs) find_app; logs ;; crash) find_app; crash ;;
   clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;
 esac

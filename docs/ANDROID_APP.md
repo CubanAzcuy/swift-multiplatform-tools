@@ -20,7 +20,8 @@ The library's own folder has a task for making a new app.
 | `crash` | the last crash, with Swift names and lines |
 | `clean` | deletes the app's build files |
 
-`--device <serial>` picks a phone, `--release` makes the small version. It is signed with the debug key: set your own in
+With several phones connected, `compose-android device` (in VS Code: Terminal > Run Task > "Android: pick the phone") picks one from a list and
+remembers it; `--device <serial>` uses another one once, `--release` makes the small version. It is signed with the debug key: set your own in
 `android/app/build.gradle.kts` before publishing.
 
 The first build on a computer also builds the `@Composable` compiler plugin, which takes a few minutes. All apps share it.
