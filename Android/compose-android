@@ -3,8 +3,7 @@
 set -euo pipefail
 SELF=${BASH_SOURCE[0]}; while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case $L in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
 HERE=$(cd "$(dirname "$SELF")" && pwd)
-SWIFT_VERSION=${SWIFT_VERSION:-6.4.4}
-SWIFT_SDK=${SWIFT_SDK:-swift-$SWIFT_VERSION-RELEASE_android}
+. "$HERE/../compose-common.sh"
 MIN_SDK=29
 
 usage() { cat <<'T'
@@ -30,9 +29,6 @@ compose-android <command>
   --debug            a debuggable apk, for a debugger; much slower, so not for judging speed
 T
 }
-say() { printf '\033[1m%s\033[0m\n' "$*"; }
-die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
-
 # --- tools
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 if [ -z "$SDK" ]; then for d in ~/Library/Android/sdk ~/Android/Sdk; do [ -d "$d" ] && SDK=$d && break; done; fi
@@ -42,17 +38,12 @@ NDK=${ANDROID_NDK_HOME:-}
 export ANDROID_NDK_HOME=$NDK
 TOOLS=$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/ 2>/dev/null | head -1 | sed 's#/$##' || true)
 ADB=$SDK/platform-tools/adb
-CACHE=$([ -d ~/Library/Caches ] && echo ~/Library/Caches || echo "${XDG_CACHE_HOME:-$HOME/.cache}")/compose-android
-SWIFTLY=$(command -v swiftly || true); [ -n "$SWIFTLY" ] || { [ -x ~/.swiftly/bin/swiftly ] && SWIFTLY=~/.swiftly/bin/swiftly; } || true
+CACHE=$CACHES/compose-android
 if [ -z "${JAVA_HOME:-}" ]; then
   for d in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" /opt/android-studio/jbr ~/android-studio/jbr; do [ -d "$d" ] && export JAVA_HOME=$d && break; done
 fi
-# From the package's folder: swiftly fails in a folder that holds one called "swift".
-swift_() { (cd "${PACKAGE:-$HERE}" && if [ -n "$SWIFTLY" ]; then "$SWIFTLY" run swift "$@" "+$SWIFT_VERSION"; else swift "$@"; fi); }
-
 check() {
   local bad=0
-  row() { if [ "$1" = ok ]; then printf '  \033[32m✓\033[0m %s\n' "$2"; else printf '  \033[31m✗\033[0m %s\n      %s\n' "$2" "$3"; bad=1; fi; }
   say "What a build needs"
   if swift_ --version 2>/dev/null | grep -q "version $SWIFT_VERSION"; then row ok "Swift $SWIFT_VERSION"
   else row no "Swift $SWIFT_VERSION" "Install swiftly from https://swift.org/install, then: swiftly install $SWIFT_VERSION"; fi
@@ -70,10 +61,8 @@ check() {
 }
 
 # --- the app in this folder
-property() { sed -n "s/^$1=//p" "$ROOT/compose.properties" | head -1; }
 find_app() {
-  ROOT=$PWD
-  while [ ! -f "$ROOT/compose.properties" ]; do [ "$ROOT" = / ] && die "No app here: this folder has no compose.properties. Make one with: compose-android new MyApp"; ROOT=$(dirname "$ROOT"); done
+  app_root || die "No app here: this folder has no compose.properties. Make one with: compose-android new MyApp"
   PRODUCT=$(property product); APP_ID=$(property id); ACTIVITY=$(property activity)
   PACKAGE=$ROOT/$(property package); GRADLE=$ROOT/$(property gradle)
   [ -n "$TOOLS" ] && [ -d "$SDK" ] || { check || true; exit 1; }
@@ -169,7 +158,7 @@ build() {
     # has to stop the build, not the app.
     -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined)
   if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
-    sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E '^/.*: error:|^error:' | sort -u | head -40 || true; die "The Swift build failed. Everything it said: $log"
+    swift_errors "$log"; die "The Swift build failed. Everything it said: $log"
   fi
   sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E '^/.*: warning:' | grep -v "/Sources/MetalCompose" | sort -u | head -20 || true
   so=$(swift_ build "${flags[@]}" --show-bin-path 2>/dev/null | tail -1)/lib$PRODUCT.so
@@ -206,7 +195,6 @@ gradle.beforeProject { p ->
 }
 T
 }
-mb() { awk -v b="$1" 'BEGIN{printf "%.1f MB", b/1048576}'; }
 # What the app library weighs and holds. With "quiet" only what is wrong is said.
 audit() {
   local quiet=${1:-} jni=$GRADLE/app/src/main/jniLibs so abi whole bytes f odd= found= bad=0 names=$PACKAGE/.build/audit.nm
@@ -231,13 +219,7 @@ audit() {
   else fine "Foundation  only the essentials"; fi
   if [ -z "$quiet" ] || [ $bad = 1 ]; then
     echo "  Biggest parts, with their names still on:"
-    # A Swift name starts with its module's name. bss takes no room in the file.
-    awk 'NF==4 && $3!~/[bB]/ { n=$4; m="C and C++"
-        if (n ~ /^(_ZN[0-9]*icu_|icudt)/) m="ICU"
-        else if (n ~ /^\$s[0-9]/) { l=substr(n,3)+0; m=substr(n,3+length(l ""),l) }
-        else if (n ~ /^\$s[sS]/ && n !~ /^\$sSo/) m="Swift standard library"
-        size[m]+=$2 } END { for (m in size) printf "%d %s\n", size[m], m }' "$names" | sort -rn | head -6 |
-      while read -r bytes f; do printf '    %8s  %s\n' "$(mb "$bytes")" "$f"; done
+    biggest "$names"
   fi
   rm -f "$names"
   return $bad
@@ -246,11 +228,6 @@ install() {
   say "Installing on $DEVICE"; "$ADB" -s "$DEVICE" install -r "$APK" | tail -1; "$ADB" -s "$DEVICE" logcat -b crash -c || true
   # Compiled ahead, as it would be after some days of use.
   [ "$DEBUGGABLE" = 1 ] || "$ADB" -s "$DEVICE" shell cmd package compile -m speed -f "$APP_ID" </dev/null >/dev/null || true
-}
-# Where the toolchain keeps lldb, lldb-dap and swift-demangle.
-tool() {
-  if [ -n "$SWIFTLY" ]; then (cd "${PACKAGE:-$HERE}" && "$SWIFTLY" run which "$1" "+$SWIFT_VERSION") 2>/dev/null || die "$1 is not in Swift $SWIFT_VERSION."
-  else command -v "$1" || die "$1 was not found."; fi
 }
 profile() {
   local seconds=${TARGET:-10} sp=$NDK/simpleperf arch=arm64 pid out=$PACKAGE/.build/profile remote=/data/local/tmp/compose-perf
@@ -392,25 +369,7 @@ crash() {
   [ -n "$out" ] && echo "$out" | "$(command -v swift-demangle || echo cat)" | head -60 || say "No crash found."
 }
 new() {
-  [ -n "$TARGET" ] || die "Where? compose-android new MyApp"
-  [ ! -e "$TARGET" ] || die "$TARGET exists already."
-  local folder; folder=$(basename "$TARGET"); local product; product=$(echo "$folder" | tr -cd 'A-Za-z0-9'); [[ $product =~ ^[A-Za-z] ]] || die "The folder's name has to start with a letter."
-  local name=${NAME:-$folder} id=${ID:-com.example.$(echo "$product" | tr 'A-Z' 'a-z')}
-  [[ $id =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]] || die "$id is not a valid app id. Use lowercase words with dots, such as com.example.myapp"
-  mkdir -p "$TARGET"; cp -R "$HERE/template/." "$TARGET/"; TARGET=$(cd "$TARGET" && pwd)
-  mv "$TARGET/Sources/__PRODUCT__" "$TARGET/Sources/$product"
-  local library; library=$(cd "$HERE/../.." && pwd)
-  esc() { printf '%s' "$1" | sed -e 's/[&|\\]/\\&/g'; }
-  find "$TARGET" -type f ! -name '*.jar' -print0 | while IFS= read -r -d '' f; do
-    local shown=$name
-    case $f in
-      *.xml) shown=$(printf '%s' "$name" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/"/\&quot;/g') ;;
-      *.swift) shown=$(printf '%s' "$name" | sed -e 's/[\"]/\\&/g') ;;
-    esac
-    sed -e "s|__PRODUCT__|$product|g" -e "s|__NAME__|$(esc "$shown")|g" -e "s|__ID__|$id|g" -e "s|__LIBRARY__|$(esc "$library")|g" -e "s|__TOOL__|$(esc "$HERE/compose-android")|g" -e "s|__MACROS__|$(esc "$CACHE/MetalComposeMacros")|g" -e "s|__SDK__|$SWIFT_SDK|g" -e "s|__SWIFT__|$SWIFT_VERSION|g" "$f" >"$f.new"
-    [ ! -x "$f" ] || chmod +x "$f.new"; mv "$f.new" "$f"
-  done
-  say "Made $TARGET"; echo "  cd \"$TARGET\""; echo "  \"$HERE/compose-android\" run        (or open the folder in VS Code and press Cmd-Shift-B)"
+  new_app; echo "  \"$HERE/compose-android\" run        (or open the folder in VS Code and press Cmd-Shift-B)"
 }
 
 COMMAND=${1:-help}; [ $# -gt 0 ] && shift

@@ -1,0 +1,64 @@
+# What compose-android and compose-linux share. Sourced by both, after they set HERE (their own folder).
+PLATFORMS=$(cd "$HERE/.." && pwd)
+SWIFT_VERSION=${SWIFT_VERSION:-6.4.4}
+SWIFT_SDK=${SWIFT_SDK:-swift-$SWIFT_VERSION-RELEASE_android}
+# Where the Mac and Linux keep caches, without the tool's name.
+CACHES=$([ -d ~/Library/Caches ] && echo ~/Library/Caches || echo "${XDG_CACHE_HOME:-$HOME/.cache}")
+SWIFTLY=$(command -v swiftly || true)
+for d in ~/.swiftly/bin/swiftly ~/.local/share/swiftly/bin/swiftly; do [ -n "$SWIFTLY" ] || { [ -x "$d" ] && SWIFTLY=$d; } || true; done
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
+# One line of `check`: row ok "what"  or  row no "what" "how to get it". Sets bad=1.
+row() { if [ "$1" = ok ]; then printf '  \033[32m✓\033[0m %s\n' "$2"; else printf '  \033[31m✗\033[0m %s\n      %s\n' "$2" "$3"; bad=1; fi; }
+# From the package's folder: swiftly fails in a folder that holds one called "swift".
+swift_() { (cd "${PACKAGE:-$HERE}" && if [ -n "$SWIFTLY" ]; then "$SWIFTLY" run swift "$@" "+$SWIFT_VERSION"; else swift "$@"; fi); }
+# Where the toolchain keeps lldb, lldb-dap and swift-demangle.
+tool() {
+  if [ -n "$SWIFTLY" ]; then (cd "${PACKAGE:-$HERE}" && "$SWIFTLY" run which "$1" "+$SWIFT_VERSION") 2>/dev/null || die "$1 is not in Swift $SWIFT_VERSION."
+  else command -v "$1" || die "$1 was not found."; fi
+}
+# The errors of a Swift build's log, without colours, so an editor can jump to them.
+swift_errors() { sed $'s/\x1b\\[[0-9;]*m//g' "$1" | grep -E '^/.*: error:|^error:' | sort -u | head -40 || true; }
+property() { sed -n "s/^$1=//p" "$ROOT/compose.properties" | head -1; }
+# The app's folder: this one or one above it with compose.properties.
+app_root() {
+  ROOT=$PWD
+  while [ ! -f "$ROOT/compose.properties" ]; do [ "$ROOT" = / ] && return 1; ROOT=$(dirname "$ROOT"); done
+}
+mb() { awk -v b="$1" 'BEGIN{printf "%.1f MB", b/1048576}'; }
+# The modules that take the most room. $1: the output of `nm -S --radix=d --defined-only`.
+biggest() {
+  local bytes module
+  # A Swift name starts with its module's name. bss takes no room in the file.
+  awk 'NF==4 && $3!~/[bB]/ { n=$4; m="C and C++"
+      if (n ~ /^(_ZN[0-9]*icu_|icudt)/) m="ICU"
+      else if (n ~ /^\$s[0-9]/) { l=substr(n,3)+0; m=substr(n,3+length(l ""),l) }
+      else if (n ~ /^\$s[sS]/ && n !~ /^\$sSo/) m="Swift standard library"
+      size[m]+=$2 } END { for (m in size) printf "%d %s\n", size[m], m }' "$1" | sort -rn | head -6 |
+    while read -r bytes module; do printf '    %8s  %s\n' "$(mb "$bytes")" "$module"; done
+}
+# Makes a new app in $TARGET, named $NAME with the id $ID. The same app for every platform: shared screens, and a thin
+# part for Android and one for Linux.
+new_app() {
+  [ -n "$TARGET" ] || die "Where? $(basename "$0") new MyApp"
+  [ ! -e "$TARGET" ] || die "$TARGET exists already."
+  local folder; folder=$(basename "$TARGET"); local product; product=$(echo "$folder" | tr -cd 'A-Za-z0-9'); [[ $product =~ ^[A-Za-z] ]] || die "The folder's name has to start with a letter."
+  case $product in Shared|AndroidApp|LinuxApp|SharedTests|MetalCompose) die "$product is taken. Pick another name." ;; esac
+  local name=${NAME:-$folder} id=${ID:-com.example.$(echo "$product" | tr 'A-Z' 'a-z')}
+  [[ $id =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]] || die "$id is not a valid app id. Use lowercase words with dots, such as com.example.myapp"
+  mkdir -p "$TARGET"; cp -R "$PLATFORMS/template/." "$TARGET/"; TARGET=$(cd "$TARGET" && pwd)
+  local library; library=$(cd "$PLATFORMS/.." && pwd)
+  esc() { printf '%s' "$1" | sed -e 's/[&|\\]/\\&/g'; }
+  find "$TARGET" -type f ! -name '*.jar' -print0 | while IFS= read -r -d '' f; do
+    local shown=$name
+    case $f in
+      *.xml) shown=$(printf '%s' "$name" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/"/\&quot;/g') ;;
+      *.swift) shown=$(printf '%s' "$name" | sed -e 's/[\"]/\\&/g') ;;
+    esac
+    sed -e "s|__PRODUCT__|$product|g" -e "s|__NAME__|$(esc "$shown")|g" -e "s|__ID__|$id|g" -e "s|__LIBRARY__|$(esc "$library")|g" \
+      -e "s|__TOOL__|$(esc "$PLATFORMS/Android/compose-android")|g" -e "s|__LINUX_TOOL__|$(esc "$PLATFORMS/Linux/compose-linux")|g" \
+      -e "s|__MACROS__|$(esc "$CACHES/compose-android/MetalComposeMacros")|g" -e "s|__SDK__|$SWIFT_SDK|g" -e "s|__SWIFT__|$SWIFT_VERSION|g" "$f" >"$f.new"
+    [ ! -x "$f" ] || chmod +x "$f.new"; mv "$f.new" "$f"
+  done
+  say "Made $TARGET"; echo "  cd \"$TARGET\""
+}

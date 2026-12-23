@@ -69,16 +69,22 @@ If the session ends before the app was let go, the app is stopped, so no "waitin
 Another editor can use `debug-prep`, which prints what to attach with, as JSON.
 `debug-end` tidies up if something was left behind.
 
+**Known limit:** the `@Composable` macro rewrites a function's body, so a breakpoint on a line inside one lands on the
+function's last line. Breakpoints in other functions, such as logic the screens call, land where they are put, and in the
+debugger a composable's parameters can still be read.
+
 Swift is built the same way as for `run`, so some variables are optimised away. To see more of them, build once with
-`SWIFT_FLAGS="-Xswiftc -Onone" compose-android debug`. That rebuilds everything. For the same reason a breakpoint can
-move to a nearby line.
+`SWIFT_FLAGS="-Xswiftc -Onone" compose-android debug`. That rebuilds everything.
 
 ## What is in an app
 
 ```
-Package.swift              the app is one dynamic library
-Sources/MyApp/App.swift    the screens. compose_main is what Android calls
-compose.properties         names for compose-android
+Package.swift              one shared target, and a thin one for each platform
+Sources/Shared/App.swift   the screens: App(). Both platforms show it
+Sources/Android/           what only Android needs: compose_main, which it calls
+Sources/Linux/             what only Linux needs (see LINUX_APP.md)
+Tests/SharedTests/         tests of the shared logic
+compose.properties         names for compose-android and compose-linux
 android/                   an ordinary Gradle project; open it in Android Studio if you like
 ```
 

@@ -1,0 +1,5 @@
+{
+  // F5 builds the app for debugging, starts it and attaches. Needs: compose-android editor
+  "version": "0.2.0",
+  "configurations": [{ "type": "compose-android", "request": "attach", "name": "Android: debug" }]
+}

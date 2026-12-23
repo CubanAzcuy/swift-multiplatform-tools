@@ -1,0 +1,4 @@
+{
+  // The editor uses the same ready-made @Composable plugin as the build.
+  "swift.swiftEnvironmentVariables": { "METALCOMPOSE_MACROS": "__MACROS__" }
+}
