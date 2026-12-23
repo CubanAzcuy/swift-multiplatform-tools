@@ -18,6 +18,7 @@ compose-android <command>
   device [serial]    picks the phone to use from now on, when more than one is connected
   editor             adds a phone picker and a Run button to VS Code's bottom bar
   logs               shows what the app prints, until Ctrl-C
+  profile [seconds]  records where the running app spends its time (10 s), and makes a report
   crash              the last crash, with Swift function names and lines
   clean              deletes this app's build files
 
@@ -235,6 +236,50 @@ install() {
   # Compiled ahead, as it would be after some days of use.
   [ "$DEBUGGABLE" = 1 ] || "$ADB" -s "$DEVICE" shell cmd package compile -m speed -f "$APP_ID" </dev/null >/dev/null || true
 }
+# Where the toolchain keeps lldb, lldb-dap and swift-demangle.
+tool() {
+  if [ -n "$SWIFTLY" ]; then (cd "${PACKAGE:-$HERE}" && "$SWIFTLY" run which "$1" "+$SWIFT_VERSION") 2>/dev/null || die "$1 is not in Swift $SWIFT_VERSION."
+  else command -v "$1" || die "$1 was not found."; fi
+}
+profile() {
+  local seconds=${TARGET:-10} sp=$NDK/simpleperf arch=arm64 pid out=$PACKAGE/.build/profile remote=/data/local/tmp/compose-perf
+  case $seconds in *[!0-9]*) die "How many seconds? compose-android profile 10" ;; esac
+  command -v python3 >/dev/null || die "The report needs python3."
+  local demangle; demangle=$(tool swift-demangle)
+  pick_device; abi; [ "$ABI" = arm64-v8a ] || arch=x86_64
+  pid=$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r' || true); [ -n "$pid" ] || die "The app is not running. compose-android run, then profile."
+  [ -d "$PACKAGE/.build/symbols/$ABI" ] || die "Build the app first: the names are taken from that build."
+  mkdir -p "$out"; rm -f "$out/perf.data" "$out/report.html" "$out/summary.txt"
+  "$ADB" -s "$DEVICE" push "$sp/bin/android/$arch/simpleperf" $remote >/dev/null
+  "$ADB" -s "$DEVICE" shell "chmod 755 $remote; setprop security.perf_harden 0"
+  say "Recording $seconds seconds. Use the app now."
+  "$ADB" -s "$DEVICE" shell "$remote record --app $APP_ID -e cpu-clock:u -f 4000 --call-graph fp --duration $seconds -o $remote.data" >"$out/record.log" 2>&1 ||
+    { tail -5 "$out/record.log"; die "Recording failed. The app must be profileable: build it with compose-android run."; }
+  "$ADB" -s "$DEVICE" pull $remote.data "$out/perf.data" >/dev/null; "$ADB" -s "$DEVICE" shell "rm -f $remote $remote.data"
+  say "Report"
+  # The system's libraries come from the phone (kept for next time), the app's from the build with its names.
+  (cd "$out" && export ANDROID_SERIAL=$DEVICE PATH="$SDK/platform-tools:$PATH" &&
+    python3 -B "$sp/binary_cache_builder.py" -i perf.data -lib "$PACKAGE/.build/symbols/$ABI" --ndk_path "$NDK" >binary-cache.log 2>&1 &&
+    python3 -B "$sp/report_html.py" -i perf.data -o report.html --ndk_path "$NDK" --no_browser >report.log 2>&1) ||
+    die "The report failed. See $out/binary-cache.log and report.log"
+  # report_html leaves Swift names as they are in the library: all of them are demangled in one go.
+  python3 -I -c '
+import json, re, subprocess, sys
+path, demangle = sys.argv[1:]
+page = open(path, encoding="utf-8").read()
+names = sorted(set(re.findall(r"\$s[A-Za-z0-9_$]+", page)))
+if names:
+    out = subprocess.run([demangle, "--simplified"], input="\n".join(names), capture_output=True, text=True, check=True).stdout.split("\n")
+    plain = {n: json.dumps(o.replace("<", "&lt;").replace(">", "&gt;"))[1:-1] for n, o in zip(names, out)}
+    page = re.sub(r"\$s[A-Za-z0-9_$]+", lambda m: plain.get(m.group(0), m.group(0)), page)
+    open(path, "w", encoding="utf-8").write(page)
+' "$out/report.html" "$demangle"
+  { echo "The 25 most expensive functions of the main thread, by their own time:"
+    (cd "$out" && python3 -B "$sp/report.py" -i perf.data --symdir binary_cache --tids "$pid" --sort dso,symbol 2>/dev/null) |
+      awk '/^Overhead/{on=1} on && n++ < 26' | sed -E 's#/[^ ]*/([^ /]+) #\1 #' | "$demangle" --simplified | sed -E 's/  +/  /g' | cut -c1-200
+  } >"$out/summary.txt"
+  cat "$out/summary.txt"; say "Full report: $out/report.html"
+}
 run() {
   pick_device; build
   install
@@ -284,7 +329,7 @@ while [ $# -gt 0 ]; do case $1 in
 esac; done
 [ "$RELEASE$DEBUGGABLE" != 11 ] || die "A release build cannot be debuggable: leave out --release."
 case $COMMAND in
-  check) check ;; device) choose ;; devices) devices ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; logs) find_app; logs ;; crash) find_app; crash ;;
+  check) check ;; device) choose ;; devices) devices ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; logs) find_app; logs ;; crash) find_app; crash ;;
   clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;
 esac
