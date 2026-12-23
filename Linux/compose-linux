@@ -77,7 +77,10 @@ remote() {
   rsync -az --delete "${skip[@]}" -e "$rsh" "$LIBRARY/" "$DEVICE:$lib/"
   if [ -n "$ROOT" ]; then
     # The library's own folder, for its tests, is already there.
-    if [ "$ROOT" = "$LIBRARY" ]; then app=$lib; else
+    if [ "$ROOT" = "$LIBRARY" ]; then app=$lib
+    # An app inside it came along too, and only there do its links to other files of the library lead anywhere.
+    elif [[ $ROOT/ == "$LIBRARY/"* ]]; then app=$lib/${ROOT#"$LIBRARY/"}
+    else
       app=$home/compose-linux/$(basename "$ROOT")-$(printf %s "$ROOT" | cksum | cut -d' ' -f1)
       "${ssh[@]}" "$DEVICE" "mkdir -p $app" </dev/null
       rsync -az --delete "${skip[@]}" -e "$rsh" "$ROOT/" "$DEVICE:$app/"
