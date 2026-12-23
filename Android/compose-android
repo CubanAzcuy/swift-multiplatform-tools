@@ -151,7 +151,10 @@ build() {
   # Exclusivity checks and the regex module are left out: together 1.5 MB, and speed in every property access.
   local flags=(--product "$PRODUCT" -c release --static-swift-stdlib --swift-sdk "$SWIFT_SDK" --triple "$TRIPLE-unknown-linux-android$MIN_SDK"
     -Xswiftc -enforce-exclusivity=unchecked -Xswiftc -disable-implicit-string-processing-module-import
-    -Xswiftc -load-plugin-executable -Xswiftc "$MACROS#MetalComposeMacros")
+    -Xswiftc -load-plugin-executable -Xswiftc "$MACROS#MetalComposeMacros"
+    # Only apps with FoundationNetworking take anything from these three; Swift's SDK forgets them. And a missing function
+    # has to stop the build, not the app.
+    -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined)
   if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
     grep -E 'error:|^Error' "$log" | sort -u | head -40 || true; die "The Swift build failed. Everything it said: $log"
   fi
