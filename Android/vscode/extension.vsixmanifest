@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
-    <Identity Language="en-US" Id="compose-android" Version="1.0.0" Publisher="metalcompose"/>
+    <Identity Language="en-US" Id="compose-android" Version="1.1.0" Publisher="metalcompose"/>
     <DisplayName>MetalCompose for Android</DisplayName>
     <Description xml:space="preserve">Pick the phone in the bottom bar and run the app on it.</Description>
     <Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.80.0"/></Properties>
