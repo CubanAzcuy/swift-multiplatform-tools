@@ -4,7 +4,7 @@ There is no window yet. A Linux app builds, its screens are drawn with Skia into
 debugged and packaged. That is all so far.
 
 ```
-Platforms/Linux/compose-linux new ~/MyApp       the same app as compose-android new: shared screens, two thin parts
+Platforms/swift-multiplatform new ~/MyApp       one app for Android, iPhone, Mac and Linux: APP_FOLDERS.md
 cd ~/MyApp && …/compose-linux check             what is installed, what is missing
 …/compose-linux test                            tests and screenshots
 ```
@@ -51,7 +51,7 @@ perf needs the system's permission: `sudo sysctl kernel.perf_event_paranoid=1`.
 ## In the app
 
 ```swift
-// Sources/Linux/main.swift
+// app/linux/main.swift
 ComposeLinux.main(screens: [("app", { App() })])
 ```
 

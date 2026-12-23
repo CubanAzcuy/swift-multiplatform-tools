@@ -2,7 +2,7 @@
 
 ```
 Platforms/Android/compose-android check                          what is installed, what is missing
-Platforms/Android/compose-android new ~/MyApp --id com.me.myapp  a new app
+Platforms/swift-multiplatform new ~/MyApp --id com.me.myapp  a new app
 cd ~/MyApp && …/compose-android run                              build, install, start
 ```
 
@@ -80,10 +80,10 @@ Swift is built the same way as for `run`, so some variables are optimised away. 
 
 ```
 Package.swift              one shared target, and a thin one for each platform
-Sources/Shared/App.swift   the screens: App(). Both platforms show it
-Sources/Android/           what only Android needs: compose_main, which it calls
-Sources/Linux/             what only Linux needs (see LINUX_APP.md)
-Tests/SharedTests/         tests of the shared logic
+app/shared/App.swift       the whole app: App(). Every platform shows it
+app/android/               what only Android needs: compose_main, which it calls
+core/  feature/home/       modules; all folders: APP_FOLDERS.md
+tests/core/                tests of the logic
 compose.properties         names for compose-android and compose-linux
 android/                   an ordinary Gradle project; open it in Android Studio if you like
 ```
