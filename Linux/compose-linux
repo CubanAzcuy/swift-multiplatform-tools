@@ -86,7 +86,7 @@ remote() {
       rsync -az --delete "${skip[@]}" -e "$rsh" "$ROOT/" "$DEVICE:$app/"
     fi
   fi
-  local command; command="cd ${app:-$lib} && METALCOMPOSE_DIR=$lib SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $(printf '%q ' "$@") --device local"
+  local command; command="cd ${app:-$lib} && METALCOMPOSE_DIR=$lib SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
   local status=0
   if [ "$COMMAND" = debug ]; then
     [ ! -t 0 ] || ssh+=(-t)
