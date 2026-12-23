@@ -1,0 +1,287 @@
+#!/bin/bash
+# compose-linux: builds, tests, runs and packages a MetalCompose app for Linux, on this computer or on another one over
+# ssh. `compose-linux help` lists the commands.
+set -euo pipefail
+SELF=${BASH_SOURCE[0]}; while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case $L in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
+HERE=$(cd "$(dirname "$SELF")" && pwd)
+. "$HERE/../compose-common.sh"
+LIBRARY=$(cd "$PLATFORMS/.." && pwd)
+CACHE=$CACHES/compose-linux
+# What is made for the person: screenshots, reports, packages. Inside the app's folder.
+OUT_NAME=.build/linux-out
+
+usage() { cat <<'T'
+compose-linux <command>
+
+  check              looks for everything a build needs, and says how to get what is missing
+  new <folder>       makes a new app there, for Linux and Android    (--name "My App"  --id com.example.myapp)
+  devices [--json]   the computers it can build on: this one, and the hosts of the ssh config
+  device <name>      uses that one from now on     (--ssh-config <file>;  "local" is this computer)
+  build              builds the app in this folder, fast and with names (--release: without names, to ship)
+  test               runs the app's tests and draws every screen; differing from Tests/Screenshots fails (--record)
+  run                builds and starts it; there is no window yet, so it draws its first screen
+  shot [screen…]     screenshots, in .build/linux-out/shots   (--size 393x852@2)
+  audit              size, shared libraries, full Foundation; what takes the space
+  profile [seconds]  records with perf where the time goes (10 s)
+  debug [screen]     a debug build in lldb      (--break App.swift:12, as often as needed)
+  package            a folder and a .tar.gz that run without Swift installed
+  clean              deletes this app's Linux build files
+
+  --device <name>    which computer, just this once
+  --debug            build without optimising
+T
+}
+
+# --- which computer
+ssh_hosts() { [ ! -f "$1" ] || awk 'tolower($1)=="host"{for(i=2;i<=NF;i++) if($i !~ /[*?!]/) print $i}' "$1"; }
+# Without "quiet", it is an error to have no computer to build on.
+pick_device() {
+  local saved_device= saved_config=
+  if [ -f "$CACHE/device" ]; then { read -r saved_device; read -r saved_config; } <"$CACHE/device" || true; fi
+  SSH_CONFIG=${SSH_CONFIG:-${COMPOSE_SSH_CONFIG:-${saved_config:-$HOME/.ssh/config}}}
+  DEVICE=${DEVICE:-$saved_device}
+  [ -n "$DEVICE" ] || [ "$(uname -s)" != Linux ] || DEVICE=local
+  [ -n "$DEVICE" ] || [ "${1:-}" = quiet ] || die "This is not a Linux computer. Say which to use: compose-linux device <host> --ssh-config <file>"
+}
+devices() {
+  pick_device quiet
+  local all= d list= how picked
+  [ "$(uname -s)" != Linux ] || all=local
+  all="$all $(ssh_hosts "$SSH_CONFIG")"
+  for d in $all; do
+    how=ssh; [ "$d" != local ] || how=local; picked=false; [ "$d" != "$DEVICE" ] || picked=true
+    if [ $JSON = 1 ]; then list="$list${list:+,}{\"name\":\"$d\",\"connection\":\"$how\",\"picked\":$picked}"
+    else printf '%s\t%s\t%s\n' "$d" "$how" "$([ $picked = false ] || echo picked)"; fi
+  done
+  [ $JSON = 0 ] || echo "[$list]"
+}
+choose() {
+  [ -n "$TARGET" ] || { devices; return; }
+  SSH_CONFIG=${SSH_CONFIG:-$HOME/.ssh/config}
+  if [ "$TARGET" != local ]; then
+    [ -f "$SSH_CONFIG" ] || die "No ssh config at $SSH_CONFIG. Give one with --ssh-config."
+    ssh_hosts "$SSH_CONFIG" | grep -qxF "$TARGET" || die "$TARGET is not a host in $SSH_CONFIG."
+    SSH_CONFIG=$(cd "$(dirname "$SSH_CONFIG")" && pwd)/$(basename "$SSH_CONFIG")
+  fi
+  mkdir -p "$CACHE"; printf '%s\n%s\n' "$TARGET" "$SSH_CONFIG" >"$CACHE/device"; say "From now on: $TARGET"
+}
+
+# --- on another computer: copy the library and the app there, run this same script, bring the results back
+remote() {
+  local ssh=(ssh -o BatchMode=yes) rsh="ssh -o BatchMode=yes"
+  [ ! -f "$SSH_CONFIG" ] || { ssh+=(-F "$SSH_CONFIG"); rsh="$rsh -F '$SSH_CONFIG'"; }
+  local home; home=$("${ssh[@]}" "$DEVICE" 'echo $HOME' </dev/null) || die "Can't reach $DEVICE over ssh."
+  local lib=$home/compose-linux/lib-$(printf %s "$LIBRARY" | cksum | cut -d' ' -f1) app=
+  local skip=(--exclude .build --exclude .git --exclude .gradle --exclude jniLibs --exclude app/build --exclude host/build --exclude .DS_Store)
+  "${ssh[@]}" "$DEVICE" "mkdir -p $lib" </dev/null
+  rsync -az --delete "${skip[@]}" -e "$rsh" "$LIBRARY/" "$DEVICE:$lib/"
+  if [ -n "$ROOT" ]; then
+    # The library's own folder, for its tests, is already there.
+    if [ "$ROOT" = "$LIBRARY" ]; then app=$lib; else
+      app=$home/compose-linux/$(basename "$ROOT")-$(printf %s "$ROOT" | cksum | cut -d' ' -f1)
+      "${ssh[@]}" "$DEVICE" "mkdir -p $app" </dev/null
+      rsync -az --delete "${skip[@]}" -e "$rsh" "$ROOT/" "$DEVICE:$app/"
+    fi
+  fi
+  local command; command="cd ${app:-$lib} && METALCOMPOSE_DIR=$lib SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $(printf '%q ' "$@") --device local"
+  local status=0
+  if [ "$COMMAND" = debug ]; then
+    [ ! -t 0 ] || ssh+=(-t)
+    "${ssh[@]}" "$DEVICE" "$command" || status=$?
+    return $status
+  fi
+  # Paths are said as they are here, so an editor can jump to an error's line.
+  "${ssh[@]}" "$DEVICE" "$command" </dev/null 2>&1 | sed -e "s|${app:-$lib}/|${ROOT:-$LIBRARY}/|g" -e "s|$lib/|$LIBRARY/|g" || status=$?
+  if [ -n "$app" ] && "${ssh[@]}" "$DEVICE" "[ -d $app/$OUT_NAME ]" </dev/null; then
+    mkdir -p "$PACKAGE/$OUT_NAME"; rsync -az -e "$rsh" "$DEVICE:$app/$OUT_NAME/" "$PACKAGE/$OUT_NAME/"
+    say "Results are here too: $PACKAGE/$OUT_NAME"
+  fi
+  # Recorded screenshots belong to the app.
+  if [ "$RECORD" = 1 ] && [ $status = 0 ]; then rsync -az -e "$rsh" "$DEVICE:$app/Tests/Screenshots/" "$PACKAGE/Tests/Screenshots/"; fi
+  return $status
+}
+
+check() {
+  local bad=0 skia=${SKIA_DIR:-$HOME/dl/skia/current}
+  say "What a build needs"
+  if swift_ --version 2>/dev/null | grep -q "version $SWIFT_VERSION"; then row ok "Swift $SWIFT_VERSION"
+  else row no "Swift $SWIFT_VERSION" "Install swiftly from https://swift.org/install, then: swiftly install $SWIFT_VERSION"; fi
+  if command -v clang++ >/dev/null || command -v g++ >/dev/null; then row ok "C++ compiler"; else row no "C++ compiler" "sudo apt install clang"; fi
+  if ls "$skia"/out/*/libskia.a >/dev/null 2>&1; then row ok "Skia  $skia"
+  else row no "Skia" "$HERE/get-skia.sh   (needs curl and unzip; 48 MB, arm64 only so far)"; fi
+  local header package
+  for header in fontconfig/fontconfig.h:libfontconfig-dev ft2build.h:libfreetype-dev openssl/evp.h:libssl-dev curl/curl.h:libcurl4-openssl-dev; do
+    package=${header#*:}; header=${header%:*}
+    if [ -n "$(find /usr/include -maxdepth 4 -path "*/$header" 2>/dev/null | head -1)" ]; then row ok "$package"
+    else row no "$package" "sudo apt install $package"; fi
+  done
+  if [ -n "$(find /usr/share/fonts /usr/local/share/fonts "$HOME/.fonts" -name '*.[ot]t[fc]' 2>/dev/null | head -1)" ]; then row ok "Fonts"
+  else row no "Fonts" "sudo apt install fonts-noto-core"; fi
+  local paranoid; paranoid=$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 9)
+  if ! command -v perf >/dev/null; then row no "perf (only for profile)" "sudo apt install linux-perf   or linux-tools-generic"
+  elif [ "$paranoid" -gt 2 ] && [ "$(id -u)" != 0 ]; then row no "perf may record (only for profile)" "sudo sysctl kernel.perf_event_paranoid=1   (it is $paranoid)"
+  else row ok "perf"; fi
+  [ $bad = 0 ] && say "Ready." || { say "Something is missing."; return 1; }
+}
+
+# --- the app in this folder
+find_app() {
+  if app_root; then
+    PACKAGE=$ROOT/$(property package); PACKAGE=${PACKAGE%/.}; PACKAGE=${PACKAGE%/}
+    PRODUCT=$(property linux); [ -n "$PRODUCT" ] || PRODUCT=$(property product)-linux
+  elif [ "$COMMAND" = test ] && [[ $PWD/ == "$LIBRARY/"* ]]; then ROOT=$LIBRARY; PACKAGE=$LIBRARY; PRODUCT=
+  else die "No app here: this folder has no compose.properties. Make one with: compose-linux new MyApp"; fi
+}
+skia() {
+  export SKIA_DIR=${SKIA_DIR:-$HOME/dl/skia/current}
+  ls "$SKIA_DIR"/out/*/libskia.a >/dev/null 2>&1 || die "Skia is not there ($SKIA_DIR). compose-linux check says how to get it."
+}
+environment() { skia; OUT=$PACKAGE/$OUT_NAME; mkdir -p "$OUT"; }
+# $1: release or debug; then more flags. Sets BIN. SCRATCH keeps builds that differ in flags apart.
+compile() {
+  local kind=$1; shift
+  local flags=(--product "$PRODUCT" -c "$kind" --scratch-path "$PACKAGE/.build/${SCRATCH:-linux}" "$@") log=$PACKAGE/.build/compose-linux.log
+  say "Swift ($kind, $(uname -m))"
+  mkdir -p "$PACKAGE/.build"
+  if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then swift_errors "$log"; die "The build failed. Everything it said: $log"; fi
+  BIN=$(swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} --show-bin-path 2>/dev/null | tail -1)/$PRODUCT
+  [ -x "$BIN" ] || die "The build made no $PRODUCT. Is it an executable product in Package.swift?"
+}
+kind() { [ "$DEBUG" = 1 ] && echo debug || echo release; }
+build() {
+  environment; compile "$(kind)"
+  if [ "$RELEASE" = 1 ]; then strip -o "$OUT/$PRODUCT" "$BIN"; say "Built $OUT/$PRODUCT ($(mb "$(wc -c <"$OUT/$PRODUCT")"))"
+  else say "Built $BIN ($(mb "$(wc -c <"$BIN")"))"; fi
+}
+screens() { "$BIN" screens; }
+# Draws the screens named, or all of them, into $1.
+draw() {
+  local dir=$1; shift
+  local size=${SIZE:-393x852@2} s all="$*"
+  [[ $size =~ ^([0-9]+)x([0-9]+)@([0-9.]+)$ ]] || die "A size is width x height @ density, such as 393x852@2"
+  local w=${BASH_REMATCH[1]} h=${BASH_REMATCH[2]} d=${BASH_REMATCH[3]}
+  [ -n "$all" ] || all=$(screens)
+  [ -n "$all" ] || die "The app lists no screens."
+  mkdir -p "$dir"
+  for s in $all; do "$BIN" shot "$s" "$w" "$h" "$d" "$dir/$s.png" || die "Drawing $s failed."; echo "  $dir/$s.png"; done
+}
+shot() { environment; compile "$(kind)"; say "Screenshots"; draw "$OUT/shots" ${ARGS[@]+"${ARGS[@]}"}; }
+run() { environment; compile "$(kind)"; say "Running"; (cd "$OUT" && "$BIN" ${ARGS[@]+"${ARGS[@]}"}); }
+run_tests() {
+  skia
+  if [ -d "$PACKAGE/Tests" ]; then
+    say "Tests"
+    local log=$PACKAGE/.build/compose-linux-test.log; mkdir -p "$PACKAGE/.build"
+    if ! swift_ test --scratch-path "$PACKAGE/.build/linux-test" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
+      swift_errors "$log"; grep -E "Test Case .* failed|✘|Fatal error" "$log" | head -20 || true; die "The tests failed. Everything they said: $log"
+    fi
+    grep -E "Executed [0-9]+ tests?, |Test run with [1-9]" "$log" | tail -1 || true
+  fi
+  [ -n "$PRODUCT" ] || return 0
+  environment; compile release
+  local expected=$PACKAGE/Tests/Screenshots f bad=0
+  say "Screens"; rm -f "${OUT:?}/shots"/*.png; draw "$OUT/shots"
+  if [ "$RECORD" = 1 ]; then mkdir -p "$expected"; cp "$OUT"/shots/*.png "$expected/"; say "Recorded in $expected"; return; fi
+  for f in "$OUT"/shots/*.png; do
+    [ -f "$expected/$(basename "$f")" ] || continue
+    cmp -s "$f" "$expected/$(basename "$f")" || { echo "  differs from what is recorded: $(basename "$f")"; bad=1; }
+  done
+  [ $bad = 0 ] || die "Screens changed. If that is meant: compose-linux test --record"
+}
+# The shared libraries that don't come with the system.
+toolchain_libraries() { ldd "$1" | awk '$3 ~ /^\// && $3 !~ /^\/(usr\/)?lib\// {print $3}'; }
+audit() {
+  environment; compile release
+  local stripped=$OUT/audit-stripped names=$OUT/audit.nm found= l total=0 bytes
+  strip -o "$stripped" "$BIN"
+  say "$PRODUCT"
+  echo "  Size        $(mb "$(wc -c <"$stripped")") without names, $(mb "$(wc -c <"$BIN")") with them"
+  echo "  Libraries   $(ldd "$stripped" | grep -c '=> /') shared ones from the system or the toolchain"
+  for l in $(toolchain_libraries "$stripped"); do bytes=$(wc -c <"$(readlink -f "$l")"); total=$((total + bytes)); echo "    $(mb "$bytes")  $(basename "$l")  (from the toolchain: package takes it along)"; done
+  nm -S --radix=d --defined-only "$BIN" >"$names"
+  # Skia brings its own ICU, so only Foundation's counts.
+  ! ldd "$stripped" | grep -qE 'libFoundation\.so|libFoundationNetworking|lib_FoundationICU|libFoundationInternationalization' || found="linked to"
+  ! grep -qE '\$s10Foundation|\$s30FoundationInternationalization' "$names" || found="inside"
+  if [ -n "$found" ]; then printf '\033[33mWarning: full Foundation is %s the app. Import FoundationEssentials instead, in the packages used too.\033[0m\n' "$found"
+  else echo "  Foundation  only the essentials"; fi
+  echo "  Biggest parts, with their names still on:"; biggest "$names"
+  rm -f "${OUT:?}/audit-stripped" "${OUT:?}/audit.nm"
+}
+profile() {
+  local seconds=${ARGS[0]:-10} screen data
+  case $seconds in *[!0-9]*) die "How many seconds? compose-linux profile 10" ;; esac
+  command -v perf >/dev/null || die "perf is not installed: sudo apt install linux-perf"
+  perf record -o /dev/null true >/dev/null 2>&1 || die "perf may not record here. Allow it with: sudo sysctl kernel.perf_event_paranoid=1"
+  local demangle; demangle=$(tool swift-demangle)
+  environment; compile release
+  screen=${ARGS[1]:-$(screens | head -1)}; data=$OUT/perf.data
+  say "Recording $seconds seconds of composing and drawing $screen"
+  perf record -g -F 999 -o "$data" -- "$BIN" bench "$screen" "$seconds" 2>"$OUT/perf.log" || { tail -5 "$OUT/perf.log"; die "Recording failed."; }
+  perf report -i "$data" --no-children --sort dso,sym --stdio 2>/dev/null | "$demangle" --simplified >"$OUT/profile.txt"
+  echo "The 25 most expensive functions, by their own time:"
+  awk '/^ +[0-9]+\.[0-9]+%/ && n++ < 25' "$OUT/profile.txt" | sed -E 's/  +/  /g' | cut -c1-200
+  say "With the callers: $OUT/profile.txt    (perf report -i $data for more)"
+}
+debug() {
+  local lldb b screen options=(); lldb=$(tool lldb)
+  DEBUG=1; environment; compile debug
+  screen=${ARGS[0]:-$(screens | head -1)}
+  for b in ${BREAKS[@]+"${BREAKS[@]}"}; do options+=(-o "breakpoint set --file ${b%:*} --line ${b##*:}"); done
+  say "lldb, to draw $screen. run starts it, c goes on, quit leaves."
+  "$lldb" ${options[@]+"${options[@]}"} -- "$BIN" shot "$screen" 393 852 2 "$OUT/$screen.png"
+}
+package() {
+  environment
+  # Swift's libraries go inside the program: one file, and smaller than taking them along.
+  SCRATCH=linux-package compile release --static-swift-stdlib
+  local name; name=$(property product); name=${name:-$PRODUCT}
+  local folder=$name-linux-$(uname -m) d l
+  d=${OUT:?}/${folder:?}; rm -rf "${d:?}" "${d:?}.tar.gz"; mkdir -p "$d/bin"
+  strip -o "$d/bin/$PRODUCT" "$BIN"
+  for l in $(toolchain_libraries "$BIN"); do mkdir -p "$d/lib"; cp -L "$l" "$d/lib/"; done
+  find "$(dirname "$BIN")" -maxdepth 1 -name '*.resources' -exec cp -R {} "$d/bin/" \;
+  [ ! -d "$PACKAGE/assets" ] || cp -R "$PACKAGE/assets" "$d/assets"
+  if [ -d "$PACKAGE/fonts" ]; then
+    cp -R "$PACKAGE/fonts" "$d/fonts"
+    printf '<fontconfig>\n  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>\n  <dir prefix="relative">fonts</dir>\n  <cachedir prefix="xdg">fontconfig</cachedir>\n</fontconfig>\n' >"$d/fonts.conf"
+  fi
+  cat >"$d/$name" <<T
+#!/bin/sh
+here=\$(dirname "\$(readlink -f "\$0")")
+export LD_LIBRARY_PATH="\$here/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}" COMPOSE_ASSETS="\$here/assets"
+[ ! -f "\$here/fonts.conf" ] || export FONTCONFIG_FILE="\$here/fonts.conf"
+exec "\$here/bin/$PRODUCT" "\$@"
+T
+  chmod +x "$d/$name"
+  { echo "Built on $(. /etc/os-release && echo "$PRETTY_NAME"), $(uname -m). It needs a system at least as new, with these libraries:"
+    ldd "$d/bin/$PRODUCT" | awk '$3 ~ /^\/(usr\/)?lib\// {print "  " $1}' | sort
+    echo "and fonts (found through fontconfig), unless the app brings its own."; } >"$d/REQUIRES.txt"
+  tar -C "$OUT" -czf "$d.tar.gz" "$folder"
+  say "Packaged $d.tar.gz ($(mb "$(wc -c <"$d.tar.gz")"); $(du -sm "$d" | cut -f1) MB unpacked)"
+}
+clean() { rm -rf "${PACKAGE:?}/.build/linux" "${PACKAGE:?}/.build/linux-package" "${PACKAGE:?}/.build/linux-test" "${PACKAGE:?}/.build/linux-out"; say "Cleaned."; }
+new() {
+  new_app; echo "  \"$HERE/compose-linux\" run        (compose-linux check says what is missing)"
+}
+
+COMMAND=${1:-help}; [ $# -gt 0 ] && shift
+DEVICE=; SSH_CONFIG=; RELEASE=0; DEBUG=0; RECORD=0; JSON=0; SIZE=; NAME=; ID=; TARGET=; ARGS=(); BREAKS=(); PASS=()
+while [ $# -gt 0 ]; do case $1 in
+  --device) DEVICE=$2; shift 2 ;; --ssh-config) SSH_CONFIG=$2; shift 2 ;; --json) JSON=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
+  # These travel along to another computer.
+  --release) RELEASE=1; PASS+=("$1"); shift ;; --debug) DEBUG=1; PASS+=("$1"); shift ;; --record) RECORD=1; PASS+=("$1"); shift ;;
+  --size) SIZE=$2; PASS+=("$1" "$2"); shift 2 ;; --break) BREAKS+=("$2"); PASS+=("$1" "$2"); shift 2 ;;
+  --) shift; ARGS+=("$@"); break ;;
+  -*) die "Unknown option $1" ;; *) ARGS+=("$1"); TARGET=$1; shift ;;
+esac; done
+case $COMMAND in
+  new) new ;; devices) devices ;; device) choose ;;
+  check|build|test|run|shot|audit|profile|debug|package|clean)
+    pick_device
+    ROOT=; PACKAGE=
+    [ $COMMAND = check ] || find_app
+    if [ "$DEVICE" != local ]; then remote "$COMMAND" ${PASS[@]+"${PASS[@]}"} ${ARGS[@]+-- "${ARGS[@]}"}
+    elif [ "$(uname -s)" != Linux ]; then die "Linux apps are built on Linux. Pick a computer: compose-linux device <host> --ssh-config <file>"
+    else case $COMMAND in test) run_tests ;; *) $COMMAND ;; esac; fi ;;
+  help|-h|--help) usage ;; *) usage; exit 1 ;;
+esac
