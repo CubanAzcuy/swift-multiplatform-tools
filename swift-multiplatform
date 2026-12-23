@@ -1,0 +1,73 @@
+#!/bin/bash
+# swift-multiplatform: makes and runs apps in Swift for Android, iPhone, Mac and Linux. `swift-multiplatform help` lists the commands.
+set -euo pipefail
+SELF=${BASH_SOURCE[0]}; while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case $L in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
+PLATFORMS=$(cd "$(dirname "$SELF")" && pwd); HERE=$PLATFORMS/Android
+. "$PLATFORMS/compose-common.sh"
+
+usage() { cat <<'T'
+swift-multiplatform <command>
+
+  new <folder>        makes a new app for Android, iPhone, Mac and Linux      (--name "My App"  --id com.example.myapp)
+  module <folder>     adds a module to this app, such as feature/search       (--platforms android,apple,linux)
+  check               what this computer needs for each platform, and how to get it
+  editor              adds Swift Multiplatform to VS Code: new projects, the phone picker, Run and Debug
+  link                makes the command work in every folder: `swift multiplatform new MyApp`
+
+  android <command>   run, build, test, debug, profile, logs, device …        (swift-multiplatform android help)
+  linux <command>     run, build, test, shot, package, debug …                (swift-multiplatform linux help)
+  ios                 opens the Xcode project
+T
+}
+new() {
+  new_app
+  [ "$(uname -s)" != Darwin ] || echo "  $(basename "$0") ios            for iPhone and Mac, in Xcode"
+  echo "  $(basename "$0") android run    for Android"; echo "  $(basename "$0") linux run      for Linux"
+}
+# feature/search becomes the folder feature/search and the module FeatureSearch.
+module() {
+  [ -n "$TARGET" ] || die "Which? $(basename "$0") module feature/search"
+  app_root || die "This is not an app: no compose.properties here or above."
+  [[ $TARGET =~ ^[a-z][a-z0-9]*(/[a-z][a-z0-9]*)*$ ]] || die "Use lowercase folders, such as feature/search"
+  local marker="// swift-multiplatform module: new ones come above this line" name p
+  name=$(printf %s "$TARGET" | tr / '\n' | awk '{printf "%s%s", toupper(substr($0,1,1)), substr($0,2)}')
+  grep -qF "$marker" "$ROOT/Package.swift" || die "Package.swift has no line \"$marker\". Add it among the targets, or the module by hand."
+  ! grep -qF "\"$name\"" "$ROOT/Package.swift" || die "$name is in Package.swift already."
+  [ ! -e "$ROOT/$TARGET" ] || die "$TARGET exists already."
+  mkdir -p "$ROOT/$TARGET"
+  printf 'import MetalCompose\nimport MetalComposeRuntime\n\n@Composable\npublic func %sScreen() {\n    BasicText("%s")\n}\n' "$name" "$name" >"$ROOT/$TARGET/${name}Screen.swift"
+  for p in ${ONLY//,/ }; do
+    case $p in android|apple|linux|windows) ;; *) die "Platforms are android, apple, linux and windows." ;; esac
+    mkdir -p "$ROOT/$TARGET/$p"; printf '// Only for %s.\n' "$p" >"$ROOT/$TARGET/$p/$name.swift"
+  done
+  awk -v m="$marker" -v l="        module(\"$name\", \"$TARGET\", [\"Core\", ui])," 'index($0,m){print l} {print}' "$ROOT/Package.swift" >"$ROOT/Package.swift.new"
+  mv "$ROOT/Package.swift.new" "$ROOT/Package.swift"
+  say "Made $TARGET, the module $name"; echo "  To use it, add \"$name\" to SharedApp's list in Package.swift and write: import $name"
+}
+ios() {
+  [ "$(uname -s)" = Darwin ] || die "iPhone and Mac apps are built on a Mac."
+  app_root || die "This is not an app: no compose.properties here or above."
+  local project; project=$(ls -d "$ROOT"/ios/*.xcodeproj 2>/dev/null | head -1); [ -n "$project" ] || die "There is no Xcode project in $ROOT/ios"
+  open "$project"
+}
+# `swift multiplatform` runs swift-multiplatform when that is on the PATH.
+link() {
+  local bin=$HOME/.local/bin; mkdir -p "$bin"
+  [ ! -e "$bin/swift-multiplatform" ] || [ -L "$bin/swift-multiplatform" ] || die "$bin/swift-multiplatform is another program. Nothing was changed."
+  ln -sfn "$PLATFORMS/swift-multiplatform" "$bin/swift-multiplatform"; say "Linked $bin/swift-multiplatform"
+  case ":$PATH:" in *":$bin:"*) ;; *) echo "  $bin is not on your PATH yet. Add this line to ~/.zshrc or ~/.bashrc and open a new terminal:"; echo "  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;; esac
+}
+
+COMMAND=${1:-help}; [ $# = 0 ] || shift
+case $COMMAND in android) exec "$PLATFORMS/Android/compose-android" "${@:-help}" ;; linux) exec "$PLATFORMS/Linux/compose-linux" "${@:-help}" ;; esac
+TARGET=; NAME=; ID=; ONLY=
+while [ $# -gt 0 ]; do case $1 in
+  --name) NAME=${2:?--name needs a name}; shift 2 ;; --id) ID=${2:?--id needs an id}; shift 2 ;; --platforms) ONLY=${2:?--platforms needs a list}; shift 2 ;;
+  -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
+esac; done
+case $COMMAND in
+  new) new ;; module) module ;; ios) ios ;; link) link ;; editor) exec "$PLATFORMS/Android/compose-android" editor ;;
+  check) say "Android"; "$PLATFORMS/Android/compose-android" check || true; if [ "$(uname -s)" = Linux ]; then say "Linux"; "$PLATFORMS/Linux/compose-linux" check || true; else
+      say "iPhone and Mac"; bad=0; if xcodebuild -version >/dev/null 2>&1; then row ok "$(xcodebuild -version | head -1)"; else row no Xcode "Get it from the App Store"; fi; fi ;;
+  help|-h|--help) usage ;; *) usage; die "Unknown command $COMMAND" ;;
+esac

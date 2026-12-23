@@ -37,13 +37,21 @@ biggest() {
       size[m]+=$2 } END { for (m in size) printf "%d %s\n", size[m], m }' "$1" | sort -rn | head -6 |
     while read -r bytes module; do printf '    %8s  %s\n' "$(mb "$bytes")" "$module"; done
 }
-# Makes a new app in $TARGET, named $NAME with the id $ID. The same app for every platform: shared screens, and a thin
-# part for Android and one for Linux.
+# The editor's settings with this computer's paths, which git leaves out. $1: the app. What is there stays, but for what is missing.
+editor_settings() {
+  local f; mkdir -p "$1/.vscode" "$1/.sourcekit-lsp"
+  for f in .vscode/settings.json .sourcekit-lsp/config.json; do
+    [ -f "$1/$f" ] || sed -e "s|__MACROS__|$CACHES/compose-android/MetalComposeMacros|g" -e "s|__SDK__|$SWIFT_SDK|g" "$PLATFORMS/template/$f" >"$1/$f"
+  done
+  f=$1/.vscode/settings.json
+  grep -q COMPOSE_PLATFORM "$f" || { sed 's|\("METALCOMPOSE_MACROS": "[^"]*"\)|\1, "COMPOSE_PLATFORM": "android"|' "$f" >"$f.new" && mv "$f.new" "$f"; }
+}
+# Makes a new app in $TARGET, named $NAME with the id $ID: modules for all platforms, and the native projects android and ios.
 new_app() {
   [ -n "$TARGET" ] || die "Where? $(basename "$0") new MyApp"
   [ ! -e "$TARGET" ] || die "$TARGET exists already."
   local folder; folder=$(basename "$TARGET"); local product; product=$(echo "$folder" | tr -cd 'A-Za-z0-9'); [[ $product =~ ^[A-Za-z] ]] || die "The folder's name has to start with a letter."
-  case $product in Shared|AndroidApp|LinuxApp|SharedTests|MetalCompose) die "$product is taken. Pick another name." ;; esac
+  case $product in Core|CoreTests|FeatureHome|SharedApp|AndroidApp|LinuxApp|App|MetalCompose) die "$product is taken. Pick another name." ;; esac
   local name=${NAME:-$folder} id=${ID:-com.example.$(echo "$product" | tr 'A-Z' 'a-z')}
   [[ $id =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]] || die "$id is not a valid app id. Use lowercase words with dots, such as com.example.myapp"
   mkdir -p "$TARGET"; cp -R "$PLATFORMS/template/." "$TARGET/"; TARGET=$(cd "$TARGET" && pwd)
@@ -53,12 +61,13 @@ new_app() {
     local shown=$name
     case $f in
       *.xml) shown=$(printf '%s' "$name" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/"/\&quot;/g') ;;
-      *.swift) shown=$(printf '%s' "$name" | sed -e 's/[\"]/\\&/g') ;;
+      *.swift|*.pbxproj|*.yml) shown=$(printf '%s' "$name" | sed -e 's/[\"]/\\&/g') ;;
     esac
     sed -e "s|__PRODUCT__|$product|g" -e "s|__NAME__|$(esc "$shown")|g" -e "s|__ID__|$id|g" -e "s|__LIBRARY__|$(esc "$library")|g" \
       -e "s|__TOOL__|$(esc "$PLATFORMS/Android/compose-android")|g" -e "s|__LINUX_TOOL__|$(esc "$PLATFORMS/Linux/compose-linux")|g" \
       -e "s|__MACROS__|$(esc "$CACHES/compose-android/MetalComposeMacros")|g" -e "s|__SDK__|$SWIFT_SDK|g" -e "s|__SWIFT__|$SWIFT_VERSION|g" "$f" >"$f.new"
     [ ! -x "$f" ] || chmod +x "$f.new"; mv "$f.new" "$f"
   done
+  mv "$TARGET/ios/__PRODUCT__.xcodeproj" "$TARGET/ios/$product.xcodeproj"
   say "Made $TARGET"; echo "  cd \"$TARGET\""
 }

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
-    <Identity Language="en-US" Id="compose-android" Version="1.1.0" Publisher="metalcompose"/>
-    <DisplayName>MetalCompose for Android</DisplayName>
-    <Description xml:space="preserve">Pick the phone in the bottom bar and run the app on it.</Description>
+    <Identity Language="en-US" Id="swift-multiplatform" Version="2.0.0" Publisher="swift-multiplatform"/>
+    <DisplayName>Swift Multiplatform</DisplayName>
+    <Description xml:space="preserve">New apps in Swift for Android, iPhone, Mac and Linux.</Description>
     <Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.80.0"/></Properties>
   </Metadata>
   <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>

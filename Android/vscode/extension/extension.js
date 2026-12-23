@@ -1,5 +1,53 @@
-// The phone's name, a Run and a Debug button in VS Code's bottom bar. The work is done by compose-android and the app's own tasks.
-const vscode = require('vscode'), { execFile, spawn } = require('child_process')
+// Swift Multiplatform in VS Code: new projects and modules, and the phone's name with Run and Debug in the bottom bar.
+// The work is done by swift-multiplatform, compose-android and the app's own tasks.
+const vscode = require('vscode'), { execFile, spawn } = require('child_process'), fs = require('fs'), path = require('path')
+
+/** swift-multiplatform: from the settings, or written into tool.json by its `editor` command. */
+function command() {
+  const set = vscode.workspace.getConfiguration('swiftMultiplatform').get('tool')
+  if (set) return set
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'tool.json'), 'utf8')).tool } catch { return 'swift-multiplatform' }
+}
+function multiplatform(args, cwd) {
+  return new Promise((ok, no) => execFile(command(), args, { cwd, timeout: 60000 }, (e, out, err) =>
+    e ? no(new Error(e.code === 'ENOENT' ? 'swift-multiplatform was not found. Run its "editor" command once, or set swiftMultiplatform.tool.' : (err || e.message).replace(/\x1b\[[0-9;]*m/g, '').trim())) : ok(out)))
+}
+async function newProject() {
+  try {
+    const name = await vscode.window.showInputBox({ title: 'New Swift Multiplatform Project (1/2)', prompt: 'The name people see', placeHolder: 'My App', ignoreFocusOut: true,
+      validateInput: v => /^[A-Za-z]/.test(v.trim()) ? undefined : 'Start with a letter.' })
+    if (!name) return
+    const folder = name.replace(/[^A-Za-z0-9]/g, '')
+    const id = await vscode.window.showInputBox({ title: 'New Swift Multiplatform Project (2/2)', prompt: 'Its id in the stores. It can not be changed after publishing.', value: 'com.example.' + folder.toLowerCase(), ignoreFocusOut: true,
+      validateInput: v => /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(v) ? undefined : 'Lowercase words with dots, such as com.example.myapp' })
+    if (!id) return
+    const where = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, openLabel: `Make ${folder} here`, title: 'Where should the project go?' })
+    if (!where) return
+    const target = path.join(where[0].fsPath, folder)
+    await multiplatform(['new', target, '--name', name.trim(), '--id', id], where[0].fsPath)
+    await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(target), { forceNewWindow: !!vscode.workspace.workspaceFolders })
+  } catch (e) { vscode.window.showErrorMessage(e.message) }
+}
+const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
+async function newModule() {
+  try {
+    if (!root()) throw new Error('Open the app first.')
+    const folder = await vscode.window.showInputBox({ title: 'New Module', prompt: 'Its folder', placeHolder: 'feature/search', validateInput: v => /^[a-z][a-z0-9]*(\/[a-z][a-z0-9]*)*$/.test(v) ? undefined : 'Lowercase, such as feature/search' })
+    if (!folder) return
+    const own = await vscode.window.showQuickPick(['android', 'apple', 'linux'], { canPickMany: true, title: 'Folders for code of one platform only', placeHolder: 'None: all of it is shared' })
+    if (!own) return
+    const said = await multiplatform(['module', folder, ...(own.length ? ['--platforms', own.join(',')] : [])], root())
+    vscode.window.showInformationMessage(said.replace(/\x1b\[[0-9;]*m/g, '').trim().split('\n').pop().trim())
+  } catch (e) { vscode.window.showErrorMessage(e.message) }
+}
+/** Autocomplete reads Package.swift for one platform at a time. */
+async function editorPlatform() {
+  const swift = vscode.workspace.getConfiguration('swift'), now = swift.get('swiftEnvironmentVariables') || {}
+  const one = await vscode.window.showQuickPick(['android', 'linux', 'apple'].map(p => ({ label: p, description: p === (now.COMPOSE_PLATFORM || 'apple') ? 'now' : '' })), { title: "Which platform's files should autocomplete follow?" })
+  if (!one) return
+  await swift.update('swiftEnvironmentVariables', { ...now, COMPOSE_PLATFORM: one.label }, vscode.ConfigurationTarget.Workspace)
+  if (await vscode.window.showInformationMessage(`Autocomplete follows ${one.label} after a reload.`, 'Reload') === 'Reload') vscode.commands.executeCommand('workbench.action.reloadWindow')
+}
 
 let phone, tool
 async function task() { return (await vscode.tasks.fetchTasks()).find(t => t.name === 'Android: run') }
@@ -82,6 +130,9 @@ const provider = {
 }
 function debug() { vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], debugConfig) }
 exports.activate = context => {
+  context.subscriptions.push(vscode.commands.registerCommand('swiftMultiplatform.new', newProject), vscode.commands.registerCommand('swiftMultiplatform.module', newModule),
+    vscode.commands.registerCommand('swiftMultiplatform.platform', editorPlatform))
+  if (!root() || !fs.existsSync(path.join(root(), 'compose.properties'))) return      // no app is open: only new projects
   phone = vscode.window.createStatusBarItem('phone', vscode.StatusBarAlignment.Left, 101); phone.name = 'Android phone'; phone.command = 'composeAndroid.pick'
   phone.text = '$(device-mobile) …'; phone.show()
   const play = vscode.window.createStatusBarItem('run', vscode.StatusBarAlignment.Left, 100); play.name = 'Android: Run'; play.text = '$(play) Run'; play.tooltip = 'Build and run on this phone (Cmd-Shift-B)'

@@ -1,0 +1,31 @@
+# Makes the Xcode project again after a change here: xcodegen generate
+name: __PRODUCT__
+options:
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  App:
+    path: ..
+targets:
+  __PRODUCT__:
+    type: application
+    platform: iOS
+    supportedDestinations: [iOS, macCatalyst]
+    sources:
+      - App
+      - path: ../assets
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: App
+        product: SharedApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: __ID__
+        INFOPLIST_KEY_CFBundleDisplayName: "__NAME__"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic

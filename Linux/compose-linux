@@ -5,6 +5,8 @@ set -euo pipefail
 SELF=${BASH_SOURCE[0]}; while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case $L in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
 HERE=$(cd "$(dirname "$SELF")" && pwd)
 . "$HERE/../compose-common.sh"
+# Package.swift takes the modules' folders for this platform.
+export COMPOSE_PLATFORM=linux
 LIBRARY=$(cd "$PLATFORMS/.." && pwd)
 CACHE=$CACHES/compose-linux
 # What is made for the person: screenshots, reports, packages. Inside the app's folder.

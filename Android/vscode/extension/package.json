@@ -1,21 +1,113 @@
 {
-  "name": "compose-android",
-  "displayName": "MetalCompose for Android",
-  "description": "Pick the phone in the bottom bar, run the app on it, and debug its Swift.",
-  "version": "1.1.0",
-  "publisher": "metalcompose",
+  "name": "swift-multiplatform",
+  "displayName": "Swift Multiplatform",
+  "description": "New apps in Swift for Android, iPhone, Mac and Linux. Pick the phone, run, and debug from the bottom bar.",
+  "version": "2.0.0",
+  "publisher": "swift-multiplatform",
   "license": "Apache-2.0",
-  "engines": { "vscode": "^1.80.0" },
-  "categories": ["Other", "Debuggers"],
-  "main": "./extension.js",
-  "activationEvents": ["workspaceContains:compose.properties", "onDebugResolve:compose-android", "onDebugDynamicConfigurations:compose-android"],
-  "contributes": { "commands": [
-    { "command": "composeAndroid.pick", "title": "Android: Pick the Phone", "icon": "$(device-mobile)" },
-    { "command": "composeAndroid.run", "title": "Android: Run", "icon": "$(play)" },
-    { "command": "composeAndroid.debug", "title": "Android: Debug", "icon": "$(debug-alt)" }
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other",
+    "Debuggers"
   ],
-  "breakpoints": [{ "language": "swift" }, { "language": "c" }, { "language": "cpp" }],
-  "debuggers": [{ "type": "compose-android", "label": "Android (Swift)",
-    "configurationAttributes": { "attach": { "properties": {} } },
-    "initialConfigurations": [{ "type": "compose-android", "request": "attach", "name": "Android: debug" }] }] }
+  "main": "./extension.js",
+  "activationEvents": [
+    "workspaceContains:compose.properties",
+    "onDebugResolve:compose-android",
+    "onDebugDynamicConfigurations:compose-android"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "swiftMultiplatform.new",
+        "title": "New Project…",
+        "category": "Swift Multiplatform",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "swiftMultiplatform.module",
+        "title": "New Module…",
+        "category": "Swift Multiplatform"
+      },
+      {
+        "command": "swiftMultiplatform.platform",
+        "title": "Which Platform's Files Should the Editor Follow?",
+        "category": "Swift Multiplatform"
+      },
+      {
+        "command": "composeAndroid.pick",
+        "title": "Pick the Phone",
+        "category": "Swift Multiplatform",
+        "icon": "$(device-mobile)"
+      },
+      {
+        "command": "composeAndroid.run",
+        "title": "Run on Android",
+        "category": "Swift Multiplatform",
+        "icon": "$(play)"
+      },
+      {
+        "command": "composeAndroid.debug",
+        "title": "Debug on Android",
+        "category": "Swift Multiplatform",
+        "icon": "$(debug-alt)"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "swift"
+      },
+      {
+        "language": "c"
+      },
+      {
+        "language": "cpp"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "compose-android",
+        "label": "Android (Swift)",
+        "configurationAttributes": {
+          "attach": {
+            "properties": {}
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "compose-android",
+            "request": "attach",
+            "name": "Android: debug"
+          }
+        ]
+      }
+    ],
+    "menus": {
+      "file/newFile": [
+        {
+          "command": "swiftMultiplatform.new",
+          "group": "project"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "explorer",
+        "contents": "Swift for Android, iPhone, Mac and Linux:\n[New Swift Multiplatform Project](command:swiftMultiplatform.new)",
+        "when": "workspaceFolderCount == 0"
+      }
+    ],
+    "configuration": {
+      "title": "Swift Multiplatform",
+      "properties": {
+        "swiftMultiplatform.tool": {
+          "type": "string",
+          "default": "",
+          "description": "Where the swift-multiplatform command is. Empty: the one that installed this extension."
+        }
+      }
+    }
+  }
 }

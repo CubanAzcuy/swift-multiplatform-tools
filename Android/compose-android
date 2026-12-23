@@ -4,6 +4,8 @@ set -euo pipefail
 SELF=${BASH_SOURCE[0]}; while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case $L in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
 HERE=$(cd "$(dirname "$SELF")" && pwd)
 . "$HERE/../compose-common.sh"
+# Package.swift takes the modules' folders for this platform.
+export COMPOSE_PLATFORM=android
 MIN_SDK=29
 
 usage() { cat <<'T'
@@ -112,8 +114,12 @@ devices() {
 editor() {
   local code; code=$(command -v code || true); [ -n "$code" ] || code="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
   [ -x "$code" ] || die "VS Code was not found."
-  mkdir -p "$CACHE"; rm -f "$CACHE/editor.vsix"; (cd "$HERE/vscode" && zip -qr "$CACHE/editor.vsix" .)
+  mkdir -p "$CACHE"; rm -rf "$CACHE/editor.vsix" "$CACHE/vscode"; cp -R "$HERE/vscode" "$CACHE/vscode"
+  printf '{ "tool": "%s" }\n' "$PLATFORMS/swift-multiplatform" >"$CACHE/vscode/extension/tool.json"; (cd "$CACHE/vscode" && zip -qr "$CACHE/editor.vsix" .)
+  # Its name before it was Swift Multiplatform: both together would show every button twice.
+  ! "$code" --list-extensions 2>/dev/null | grep -qx metalcompose.compose-android || "$code" --uninstall-extension metalcompose.compose-android >/dev/null 2>&1 || true
   "$code" --install-extension "$CACHE/editor.vsix" --force >/dev/null 2>&1 || die "VS Code did not take the extension: $CACHE/editor.vsix"
+  ! app_root || editor_settings "$ROOT"
   say "Added. In a window that is already open: Cmd-Shift-P > Reload Window."
 }
 choose() {
