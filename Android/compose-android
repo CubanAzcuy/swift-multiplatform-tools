@@ -14,7 +14,8 @@ compose-android <command>
   new <folder>       makes a new app there    (--name "My App"  --id com.example.myapp)
   build              builds the app in this folder
   run                builds it, installs it and starts it
-  device             picks the phone to use from now on, when more than one is connected
+  device [serial]    picks the phone to use from now on, when more than one is connected
+  editor             adds a phone picker and a Run button to VS Code's bottom bar
   logs               shows what the app prints, until Ctrl-C
   crash              the last crash, with Swift function names and lines
   clean              deletes this app's build files
@@ -101,8 +102,25 @@ picked() {
   if echo "$1" | grep -qxF "$serial"; then echo "$serial"; return; fi
   for d in $1; do if [ -n "$id" ] && [ "$(hardware "$d")" = "$id" ]; then echo "$d"; return; fi; done
 }
+# For the VS Code extension: serial, name, and "picked" for the one run would use.
+devices() {
+  local all d p; all=$(connected); p=$(picked "$all")
+  for d in $all; do printf '%s\t%s\t%s\n' "$d" "$(name "$d" | sed 's/ ([^(]*)$//')" "$([ "$d" = "$p" ] && echo picked || true)"; done
+}
+editor() {
+  local code; code=$(command -v code || true); [ -n "$code" ] || code="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
+  [ -x "$code" ] || die "VS Code was not found."
+  mkdir -p "$CACHE"; rm -f "$CACHE/editor.vsix"; (cd "$HERE/vscode" && zip -qr "$CACHE/editor.vsix" .)
+  "$code" --install-extension "$CACHE/editor.vsix" --force >/dev/null 2>&1 || die "VS Code did not take the extension: $CACHE/editor.vsix"
+  say "Added. In a window that is already open: Cmd-Shift-P > Reload Window."
+}
 choose() {
-  local all d n=0 answer; all=$(connected); [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
+  local all d n=0 answer; all=$(connected)
+  if [ -n "$TARGET" ]; then
+    echo "$all" | grep -qxF "$TARGET" || die "$TARGET is not connected."
+    DEVICE=$TARGET; mkdir -p "$CACHE"; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device"; say "From now on: $(name "$DEVICE")"; return
+  fi
+  [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
   say "Which phone?"; for d in $all; do n=$((n+1)); echo "  $n  $(name "$d")"; done
   printf 'Number: '; read -r answer || true
   case $answer in ''|*[!0-9]*) die "That was not a number." ;; esac
@@ -205,7 +223,7 @@ while [ $# -gt 0 ]; do case $1 in
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 case $COMMAND in
-  check) check ;; device) choose ;; new) new ;; build) find_app; build ;; run) find_app; run ;; logs) find_app; logs ;; crash) find_app; crash ;;
+  check) check ;; device) choose ;; devices) devices ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; logs) find_app; logs ;; crash) find_app; crash ;;
   clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;
 esac

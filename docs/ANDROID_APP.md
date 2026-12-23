@@ -20,7 +20,9 @@ The library's own folder has a task for making a new app.
 | `crash` | the last crash, with Swift names and lines |
 | `clean` | deletes the app's build files |
 
-With several phones connected, `compose-android device` (in VS Code: Terminal > Run Task > "Android: pick the phone") picks one from a list and
+`compose-android editor` adds two buttons to VS Code's bottom bar: the phone (click it for a list) and Run. It is needed once per computer.
+
+Without it, `compose-android device` (in VS Code: Terminal > Run Task > "Android: pick the phone") picks one from a list and
 remembers it; `--device <serial>` uses another one once, `--release` makes the small version. It is signed with the debug key: set your own in
 `android/app/build.gradle.kts` before publishing.
 

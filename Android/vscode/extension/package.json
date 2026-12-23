@@ -1,0 +1,16 @@
+{
+  "name": "compose-android",
+  "displayName": "MetalCompose for Android",
+  "description": "Pick the phone in the bottom bar and run the app on it.",
+  "version": "1.0.0",
+  "publisher": "metalcompose",
+  "license": "Apache-2.0",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "activationEvents": ["workspaceContains:compose.properties"],
+  "contributes": { "commands": [
+    { "command": "composeAndroid.pick", "title": "Android: Pick the Phone", "icon": "$(device-mobile)" },
+    { "command": "composeAndroid.run", "title": "Android: Run", "icon": "$(play)" }
+  ] }
+}
