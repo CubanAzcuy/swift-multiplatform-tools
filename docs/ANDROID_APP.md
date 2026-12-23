@@ -16,11 +16,16 @@ The library's own folder has a task for making a new app.
 |---|---|
 | `build` | builds the APK and says where it is |
 | `run` | builds, installs, starts; if the app stops at once, shows why |
-| `logs` | what `print` and `NSLog` write (debug builds) |
+| `logs` | what `print` and `NSLog` write (not in release builds) |
 | `crash` | the last crash, with Swift names and lines |
+| `audit` | is the app library under 20 MB, aligned for 16 KB pages, free of full Foundation; what is biggest |
+| `profile` | where the running app spends its time |
+| `debug` | the Swift debugger |
+| `devices` | the phones; `--json` for a program |
 | `clean` | deletes the app's build files |
 
-`compose-android editor` adds two buttons to VS Code's bottom bar: the phone (click it for a list) and Run. It is needed once per computer.
+`compose-android editor` adds three buttons to VS Code's bottom bar: the phone (click it for a list), Run and Debug.
+It is needed once per computer, and again after an update of this library. Compile errors show under Problems; click one to go to the line.
 
 Without it, `compose-android device` (in VS Code: Terminal > Run Task > "Android: pick the phone") picks one from a list and
 remembers it; `--device <serial>` uses another one once, `--release` makes the small version. It is signed with the debug key: set your own in
@@ -28,6 +33,45 @@ remembers it; `--device <serial>` uses another one once, `--release` makes the s
 
 The first build on a computer also builds the `@Composable` compiler plugin, which takes a few minutes. All apps share it.
 Afterwards a change is on the phone in about 15 seconds.
+
+## Speed
+
+`build` and `run` make an app that runs at full speed: it is not debuggable, so Android compiles its Kotlin and does not
+check every call into Java. After installing, `run` also has the phone compile it at once. It is profileable, so it can be
+recorded. `--debug` makes a debuggable app, which is much slower. Don't judge speed with it.
+
+## Size check
+
+`compose-android audit` looks at the library of the last build. It warns if `libComposeApp.so` is over 20 MB, if it is not
+aligned for 16 KB pages, or if full Foundation or ICU is inside. It lists the biggest modules. `build --release` runs it too
+and only speaks up when something is wrong. The usual fix for Foundation is `import FoundationEssentials` in the app and in
+the packages it uses.
+
+## Where the time goes
+
+```
+compose-android run
+compose-android profile 10      then use the app for ten seconds
+```
+
+It prints the 25 most expensive functions of the main thread, with their own time only, and writes a full report with
+flame graphs to `.build/profile/report.html`. The first time takes longer, because the phone's own libraries are copied
+over. It needs python3.
+
+## The debugger
+
+In VS Code: press Debug in the bottom bar, or F5. Set breakpoints in Swift files before or after. It builds a debuggable
+app, starts it and attaches. Stop ends the session and tidies up.
+
+In a terminal: `compose-android debug --break App.swift:12`. This is lldb: `bt` shows where you are, `n` steps, `c` goes on,
+Ctrl-C stops a running app, `quit` leaves. Attaching is slow the first time, while lldb copies the phone's libraries.
+If the session ends before the app was let go, the app is stopped, so no "waiting for debugger" box stays on the phone.
+Another editor can use `debug-prep`, which prints what to attach with, as JSON.
+`debug-end` tidies up if something was left behind.
+
+Swift is built the same way as for `run`, so some variables are optimised away. To see more of them, build once with
+`SWIFT_FLAGS="-Xswiftc -Onone" compose-android debug`. That rebuilds everything. For the same reason a breakpoint can
+move to a nearby line.
 
 ## What is in an app
 
