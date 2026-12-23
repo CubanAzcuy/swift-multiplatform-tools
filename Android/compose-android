@@ -16,6 +16,7 @@ compose-android <command>
   run                builds it, installs it and starts it
   audit              size, 16 KB pages and Foundation in the app library; what takes the space
   device [serial]    picks the phone to use from now on, when more than one is connected
+  devices [--json]   lists them (also: device --json)
   editor             adds a phone picker, Run and Debug buttons to VS Code's bottom bar
   logs               shows what the app prints, until Ctrl-C
   profile [seconds]  records where the running app spends its time (10 s), and makes a report
@@ -109,8 +110,15 @@ picked() {
 }
 # For the VS Code extension: serial, name, and "picked" for the one run would use.
 devices() {
-  local all d p; all=$(connected); p=$(picked "$all")
-  for d in $all; do printf '%s\t%s\t%s\n' "$d" "$(name "$d" | sed 's/ ([^(]*)$//')" "$([ "$d" = "$p" ] && echo picked || true)"; done
+  local all d p n list=; all=$(connected); p=$(picked "$all")
+  for d in $all; do
+    n=$(name "$d" | sed 's/ ([^(]*)$//')
+    if [ $JSON = 1 ]; then
+      local how=usb picked=false; case $d in *:[0-9]*|*_adb-tls-connect*) how=wifi ;; emulator-*) how=emulator ;; esac; [ "$d" != "$p" ] || picked=true
+      list="$list${list:+,}$(printf '{"serial":"%s","name":"%s","connection":"%s","picked":%s}' "$d" "${n//\"/}" $how $picked)"
+    else printf '%s\t%s\t%s\n' "$d" "$n" "$([ "$d" = "$p" ] && echo picked || true)"; fi
+  done
+  [ $JSON = 0 ] || echo "[$list]"
 }
 editor() {
   local code; code=$(command -v code || true); [ -n "$code" ] || code="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
@@ -161,9 +169,9 @@ build() {
     # has to stop the build, not the app.
     -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined)
   if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
-    grep -E 'error:|^Error' "$log" | sort -u | head -40 || true; die "The Swift build failed. Everything it said: $log"
+    sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E '^/.*: error:|^error:' | sort -u | head -40 || true; die "The Swift build failed. Everything it said: $log"
   fi
-  grep -E '^/.*warning:' "$log" | grep -v "/Sources/MetalCompose" | sort -u | head -20 || true
+  sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E '^/.*: warning:' | grep -v "/Sources/MetalCompose" | sort -u | head -20 || true
   so=$(swift_ build "${flags[@]}" --show-bin-path 2>/dev/null | tail -1)/lib$PRODUCT.so
   [ -f "$so" ] || die "The Swift build made no lib$PRODUCT.so. Is \"$PRODUCT\" a dynamic library product in Package.swift?"
   "$TOOLS/bin/llvm-nm" -D --defined-only "$so" | grep -q Java_dev_metalcompose || die "Android could not call into lib$PRODUCT.so: nothing in it is public."
@@ -405,14 +413,14 @@ new() {
 }
 
 COMMAND=${1:-help}; [ $# -gt 0 ] && shift
-DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; BREAKS=(); TARGET=; NAME=; ID=
+DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; BREAKS=(); JSON=0; TARGET=; NAME=; ID=
 while [ $# -gt 0 ]; do case $1 in
-  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --break) BREAKS+=("$2"); shift 2 ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
+  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --break) BREAKS+=("$2"); shift 2 ;; --json) JSON=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 [ "$RELEASE$DEBUGGABLE" != 11 ] || die "A release build cannot be debuggable: leave out --release."
 case $COMMAND in
-  check) check ;; device) choose ;; devices) devices ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
+  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
   debug-end) find_app; pick_device >&2; debug_stop ;; logs) find_app; logs ;; crash) find_app; crash ;;
   clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;
