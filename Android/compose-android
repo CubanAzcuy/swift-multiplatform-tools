@@ -184,12 +184,13 @@ build() {
   local g=gradle; [ -x "$GRADLE/gradlew" ] && g=./gradlew
   local task=:app:assembleDebug; [ $kind = debug ] || task=:app:assembleRelease
   # Packed anew each time: updating the old file leaves holes in it as big as the library.
-  rm -f "$GRADLE/app/build/outputs/apk/$kind/app-$kind.apk"
+  rm -f "$GRADLE/app/build/outputs/apk/$kind"/*.apk
   speed; local debuggable=false; [ "$DEBUGGABLE" = 0 ] || debuggable=true
   if ! (cd "$GRADLE" && $g -q -I "$CACHE/speed.gradle" -PcomposeDebuggable=$debuggable $task) >"$log.gradle" 2>&1; then
     grep -E '^e: |^ERROR|error:|^> |went wrong' "$log.gradle" | head -30 || tail -30 "$log.gradle"; die "The Android build failed. Everything it said: $log.gradle"
   fi
-  APK=$GRADLE/app/build/outputs/apk/$kind/app-$kind.apk
+  # app-release-unsigned.apk when the app's build file names no key.
+  APK=$(ls "$GRADLE/app/build/outputs/apk/$kind"/*.apk | head -1)
   say "Built $APK ($(du -h "$APK" | cut -f1 | tr -d ' '))"
   [ $kind = debug ] || audit quiet || true
 }
