@@ -16,9 +16,12 @@ compose-android <command>
   run                builds it, installs it and starts it
   audit              size, 16 KB pages and Foundation in the app library; what takes the space
   device [serial]    picks the phone to use from now on, when more than one is connected
-  editor             adds a phone picker and a Run button to VS Code's bottom bar
+  devices [--json]   lists them (also: device --json)
+  editor             adds a phone picker, Run and Debug buttons to VS Code's bottom bar
   logs               shows what the app prints, until Ctrl-C
   profile [seconds]  records where the running app spends its time (10 s), and makes a report
+  debug              builds it debuggable and opens lldb on it     (--break App.swift:12, as often as needed)
+  debug-prep         the same, but prints what an editor needs to attach; debug-end cleans up
   crash              the last crash, with Swift function names and lines
   clean              deletes this app's build files
 
@@ -107,8 +110,15 @@ picked() {
 }
 # For the VS Code extension: serial, name, and "picked" for the one run would use.
 devices() {
-  local all d p; all=$(connected); p=$(picked "$all")
-  for d in $all; do printf '%s\t%s\t%s\n' "$d" "$(name "$d" | sed 's/ ([^(]*)$//')" "$([ "$d" = "$p" ] && echo picked || true)"; done
+  local all d p n list=; all=$(connected); p=$(picked "$all")
+  for d in $all; do
+    n=$(name "$d" | sed 's/ ([^(]*)$//')
+    if [ $JSON = 1 ]; then
+      local how=usb picked=false; case $d in *:[0-9]*|*_adb-tls-connect*) how=wifi ;; emulator-*) how=emulator ;; esac; [ "$d" != "$p" ] || picked=true
+      list="$list${list:+,}$(printf '{"serial":"%s","name":"%s","connection":"%s","picked":%s}' "$d" "${n//\"/}" $how $picked)"
+    else printf '%s\t%s\t%s\n' "$d" "$n" "$([ "$d" = "$p" ] && echo picked || true)"; fi
+  done
+  [ $JSON = 0 ] || echo "[$list]"
 }
 editor() {
   local code; code=$(command -v code || true); [ -n "$code" ] || code="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
@@ -159,9 +169,9 @@ build() {
     # has to stop the build, not the app.
     -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined)
   if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
-    grep -E 'error:|^Error' "$log" | sort -u | head -40 || true; die "The Swift build failed. Everything it said: $log"
+    sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E '^/.*: error:|^error:' | sort -u | head -40 || true; die "The Swift build failed. Everything it said: $log"
   fi
-  grep -E '^/.*warning:' "$log" | grep -v "/Sources/MetalCompose" | sort -u | head -20 || true
+  sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E '^/.*: warning:' | grep -v "/Sources/MetalCompose" | sort -u | head -20 || true
   so=$(swift_ build "${flags[@]}" --show-bin-path 2>/dev/null | tail -1)/lib$PRODUCT.so
   [ -f "$so" ] || die "The Swift build made no lib$PRODUCT.so. Is \"$PRODUCT\" a dynamic library product in Package.swift?"
   "$TOOLS/bin/llvm-nm" -D --defined-only "$so" | grep -q Java_dev_metalcompose || die "Android could not call into lib$PRODUCT.so: nothing in it is public."
@@ -174,12 +184,13 @@ build() {
   local g=gradle; [ -x "$GRADLE/gradlew" ] && g=./gradlew
   local task=:app:assembleDebug; [ $kind = debug ] || task=:app:assembleRelease
   # Packed anew each time: updating the old file leaves holes in it as big as the library.
-  rm -f "$GRADLE/app/build/outputs/apk/$kind/app-$kind.apk"
+  rm -f "$GRADLE/app/build/outputs/apk/$kind"/*.apk
   speed; local debuggable=false; [ "$DEBUGGABLE" = 0 ] || debuggable=true
   if ! (cd "$GRADLE" && $g -q -I "$CACHE/speed.gradle" -PcomposeDebuggable=$debuggable $task) >"$log.gradle" 2>&1; then
     grep -E '^e: |^ERROR|error:|^> |went wrong' "$log.gradle" | head -30 || tail -30 "$log.gradle"; die "The Android build failed. Everything it said: $log.gradle"
   fi
-  APK=$GRADLE/app/build/outputs/apk/$kind/app-$kind.apk
+  # app-release-unsigned.apk when the app's build file names no key.
+  APK=$(ls "$GRADLE/app/build/outputs/apk/$kind"/*.apk | head -1)
   say "Built $APK ($(du -h "$APK" | cut -f1 | tr -d ' '))"
   [ $kind = debug ] || audit quiet || true
 }
@@ -280,6 +291,87 @@ if names:
   } >"$out/summary.txt"
   cat "$out/summary.txt"; say "Full report: $out/report.html"
 }
+# --- the debugger
+# Ends what debug-prep left behind: the server on the phone, the forwarded port, and Android's note of which app is being
+# debugged. An app still waiting for its debugger is stopped, or its dialog would stay over the phone.
+debug_stop() {
+  local dir=$PACKAGE/.build/debug port
+  [ ! -f "$dir/waiting" ] || "$ADB" -s "$DEVICE" shell "am force-stop $APP_ID" </dev/null >/dev/null 2>&1 || true
+  "$ADB" -s "$DEVICE" shell "am clear-debug-app" </dev/null >/dev/null 2>&1 || true
+  "$ADB" -s "$DEVICE" shell "run-as $APP_ID pkill -f lldb-server" </dev/null >/dev/null 2>&1 || true
+  for port in $(cat "$dir/ports" 2>/dev/null); do "$ADB" -s "$DEVICE" forward --remove "tcp:$port" >/dev/null 2>&1 || true; done
+  rm -f "$dir/ports" "$dir/go" "$dir/waiting" "$dir/session"
+}
+traced() { "$ADB" -s "$DEVICE" shell "run-as $APP_ID grep TracerPid /proc/$PID/status" </dev/null 2>/dev/null | grep -qE 'TracerPid:[[:space:]]*[1-9]'; }
+# Builds, installs, starts the app waiting for a debugger, and starts lldb-server beside it. Sets PID, SOCKET and GO.
+debug_start() {
+  local dir=$PACKAGE/.build/debug server java
+  SOCKET=compose-lldb-$APP_ID
+  DEBUGGABLE=1; RELEASE=0; pick_device; build; install; mkdir -p "$dir"; debug_stop
+  GO=$dir/go
+  local session=$$-$RANDOM; echo $session >"$dir/session"
+  # Also when something below fails, or on Ctrl-C.
+  trap 'exit 130' INT TERM HUP; trap debug_stop EXIT
+  server=$(ls "$TOOLS"/lib/clang/*/lib/linux/$TRIPLE/lldb-server 2>/dev/null | head -1); [ -n "$server" ] || die "The NDK has no lldb-server for $ABI."
+  "$ADB" -s "$DEVICE" push "$server" /data/local/tmp/compose-lldb-server >/dev/null
+  # The app's own user has to run it, from the app's own folder.
+  "$ADB" -s "$DEVICE" shell "cat /data/local/tmp/compose-lldb-server | run-as $APP_ID sh -c 'mkdir -p lldb && cat >lldb/lldb-server && chmod 700 lldb/lldb-server'; rm /data/local/tmp/compose-lldb-server"
+  : >"$dir/waiting"
+  "$ADB" -s "$DEVICE" shell "am force-stop $APP_ID; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -D -n $APP_ID/$ACTIVITY" >/dev/null
+  PID=; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 1; PID=$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r' || true); [ -z "$PID" ] || break; done
+  [ -n "$PID" ] || die "The app did not start."
+  nohup "$ADB" -s "$DEVICE" shell "run-as $APP_ID ./lldb/lldb-server platform --server --listen unix-abstract:///$SOCKET" </dev/null >"$dir/server.log" 2>&1 &
+  local serving=$!; sleep 1
+  kill -0 $serving 2>/dev/null || { cat "$dir/server.log"; die "lldb-server did not start."; }
+  # lldb forwards its own ports; this one is for Java.
+  java=$("$ADB" -s "$DEVICE" forward tcp:0 "jdwp:$PID" | tr -d '\r'); echo "$java" >"$dir/ports"
+  # Stays behind: once lldb is attached ($GO), tells Java to go on, and cleans up when the debugger has left.
+  (
+    trap '' HUP
+    for ((i = 0; i < 600; i++)); do [ -f "$GO" ] && break; kill -0 $serving 2>/dev/null || break; sleep 1; done
+    if [ -f "$GO" ]; then
+      sleep 2
+      # Java waits until a debugger has said hello, asked something (its version, here) and then been quiet.
+      exec 9<>"/dev/tcp/127.0.0.1/$java" && printf 'JDWP-Handshake' >&9 && head -c 14 <&9 && printf '\0\0\0\13\0\0\0\1\0\1\1' >&9 && rm -f "$dir/waiting"
+      while kill -0 $serving 2>/dev/null && traced; do sleep 2; done
+    fi
+    # A later session has its own watcher.
+    [ "$(cat "$dir/session" 2>/dev/null)" != "$session" ] || debug_stop
+  ) </dev/null >"$dir/watch.log" 2>&1 3>&- &
+  disown
+  trap - EXIT   # from here on the watcher tidies up
+}
+# What lldb is told, before and after it connects. ART uses SIGSEGV and SIGBUS itself.
+lldb_setup() {
+  printf 'settings set target.exec-search-paths "%s"\n' "$PACKAGE/.build/symbols/$ABI"
+  echo 'settings set plugin.jit-loader.gdb.enable off'
+  echo 'platform select remote-android'
+  echo "platform connect unix-abstract-connect://[$DEVICE]/$SOCKET"
+}
+lldb_connect() {
+  echo "process attach --pid $PID"
+  echo 'process handle --notify false --pass true --stop false SIGSEGV SIGBUS'
+}
+debug() {
+  local lldb file=$PACKAGE/.build/debug/lldb.txt b; lldb=$(tool lldb)
+  debug_start
+  { lldb_setup; lldb_connect
+    for b in ${BREAKS[@]+"${BREAKS[@]}"}; do echo "breakpoint set --file ${b%:*} --line ${b##*:}"; done
+    echo "shell touch \"$GO\""; echo continue
+  } >"$file"
+  trap debug_stop EXIT; trap : INT   # Ctrl-C is lldb's
+  say "lldb. Attaching takes a while the first time. Then: Ctrl-C stops the app, c goes on, quit leaves it running."
+  "$lldb" -s "$file"
+}
+quoted() { local first=1 line; printf '['; while IFS= read -r line; do line=${line//\\/\\\\}; line=${line//\"/\\\"}; [ $first = 1 ] || printf ','; first=0; printf '"%s"' "$line"; done; printf ']'; }
+# Everything said on the way goes to stderr, so that stdout is only the JSON.
+debug_prep() {
+  exec 3>&1 1>&2
+  local dap; dap=$(tool lldb-dap)
+  debug_start
+  printf '{"adapter":"%s","initCommands":%s,"attachCommands":%s,"postRunCommands":%s}\n' "$dap" \
+    "$(lldb_setup | quoted)" "$(lldb_connect | quoted)" "$(echo "shell touch \"$GO\"" | quoted)" >&3
+}
 run() {
   pick_device; build
   install
@@ -322,14 +414,15 @@ new() {
 }
 
 COMMAND=${1:-help}; [ $# -gt 0 ] && shift
-DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; TARGET=; NAME=; ID=
+DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; BREAKS=(); JSON=0; TARGET=; NAME=; ID=
 while [ $# -gt 0 ]; do case $1 in
-  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
+  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --break) BREAKS+=("$2"); shift 2 ;; --json) JSON=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 [ "$RELEASE$DEBUGGABLE" != 11 ] || die "A release build cannot be debuggable: leave out --release."
 case $COMMAND in
-  check) check ;; device) choose ;; devices) devices ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; logs) find_app; logs ;; crash) find_app; crash ;;
+  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
+  debug-end) find_app; pick_device >&2; debug_stop ;; logs) find_app; logs ;; crash) find_app; crash ;;
   clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;
 esac

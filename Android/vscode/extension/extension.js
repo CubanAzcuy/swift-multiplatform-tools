@@ -1,5 +1,5 @@
-// The phone's name and a Run button in VS Code's bottom bar. The work is done by compose-android and the app's own tasks.
-const vscode = require('vscode'), { execFile } = require('child_process')
+// The phone's name, a Run and a Debug button in VS Code's bottom bar. The work is done by compose-android and the app's own tasks.
+const vscode = require('vscode'), { execFile, spawn } = require('child_process')
 
 let phone, tool
 async function task() { return (await vscode.tasks.fetchTasks()).find(t => t.name === 'Android: run') }
@@ -48,11 +48,51 @@ async function run() {
   const t = await task()
   if (t) await vscode.tasks.executeTask(t); else vscode.window.showErrorMessage('This folder has no "Android: run" task.')
 }
+// Building for the debugger takes a while, and what it says belongs in a window.
+let output
+function prepare(t, root) {
+  output ??= vscode.window.createOutputChannel('Android debugger')
+  output.clear()
+  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Building the app for the debugger…', cancellable: true }, (_, cancel) => new Promise((ok, no) => {
+    const child = spawn(t, ['debug-prep'], { cwd: root })
+    let json = ''
+    child.stdout.on('data', d => json += d)
+    child.stderr.on('data', d => output.append(d.toString().replace(/\x1b\[[0-9;]*m/g, '')))
+    cancel.onCancellationRequested(() => child.kill())
+    child.on('error', no)
+    child.on('close', code => { try { if (code) throw new Error(); ok(JSON.parse(json)) } catch { output.show(); no(new Error('The app could not be made ready. See "Android debugger" under Output.')) } })
+  }))
+}
+let adapter
+const debugConfig = { type: 'compose-android', request: 'attach', name: 'Android: debug' }
+const provider = {
+  provideDebugConfigurations: () => [debugConfig],
+  async resolveDebugConfiguration(folder, config) {
+    try {
+      const t = await find()
+      if (!t) throw new Error('This folder has no "Android: run" task.')
+      const all = await list()
+      if (all.length > 1 && !all.some(d => d.picked) && !await pick()) return
+      await vscode.workspace.saveAll()
+      const { adapter: path, ...commands } = await prepare(t, (folder || vscode.workspace.workspaceFolders[0]).uri.fsPath)
+      adapter = path
+      return { ...debugConfig, ...config, ...commands }
+    } catch (e) { vscode.window.showErrorMessage(e.message) }
+  }
+}
+function debug() { vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], debugConfig) }
 exports.activate = context => {
   phone = vscode.window.createStatusBarItem('phone', vscode.StatusBarAlignment.Left, 101); phone.name = 'Android phone'; phone.command = 'composeAndroid.pick'
   phone.text = '$(device-mobile) …'; phone.show()
   const play = vscode.window.createStatusBarItem('run', vscode.StatusBarAlignment.Left, 100); play.name = 'Android: Run'; play.text = '$(play) Run'; play.tooltip = 'Build and run on this phone (Cmd-Shift-B)'
   play.command = 'composeAndroid.run'; play.show()
+  const bug = vscode.window.createStatusBarItem('debug', vscode.StatusBarAlignment.Left, 99); bug.name = 'Android: Debug'; bug.text = '$(debug-alt) Debug'; bug.tooltip = 'Build, start and attach the debugger'
+  bug.command = 'composeAndroid.debug'; bug.show()
+  context.subscriptions.push(bug, vscode.commands.registerCommand('composeAndroid.debug', debug),
+    vscode.debug.registerDebugConfigurationProvider('compose-android', provider),
+    vscode.debug.registerDebugAdapterDescriptorFactory('compose-android', { createDebugAdapterDescriptor: () => new vscode.DebugAdapterExecutable(adapter) }),
+    // lldb-server ends with the session; this makes sure of it, and of the forwarded ports.
+    vscode.debug.onDidTerminateDebugSession(s => { if (s.type === 'compose-android') ask('debug-end').catch(() => {}) }))
   // Phones come and go; look when it matters.
   const timer = setInterval(() => { if (vscode.window.state.focused) refresh() }, 10000)
   context.subscriptions.push(phone, play, vscode.commands.registerCommand('composeAndroid.pick', pick), vscode.commands.registerCommand('composeAndroid.run', run),
