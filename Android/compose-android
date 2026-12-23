@@ -79,6 +79,11 @@ pick_device() {
     esac
   fi
   local all; all=$("$ADB" devices | awk '/device$/{print $1}'); [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
+  # Several: the one on the USB cable, so a TV or phone on Wi-Fi is only used when it is asked for.
+  if [ "$(echo "$all" | wc -l)" -gt 1 ]; then
+    local usb; usb=$(echo "$all" | grep -vE ':[0-9]+$|^emulator-|_adb-tls-connect' || true)
+    if [ -n "$usb" ] && [ "$(echo "$usb" | wc -l)" -eq 1 ]; then all=$usb; say "Using $usb, the one on USB. --device picks another."; fi
+  fi
   [ "$(echo "$all" | wc -l)" -eq 1 ] || die "More than one phone is connected. Add one of these:
 $(echo "$all" | sed 's/^/  --device /')"
   DEVICE=$all
