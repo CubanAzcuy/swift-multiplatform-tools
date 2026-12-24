@@ -155,6 +155,12 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "__NAME__";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "__NAME__ connects to your Bluetooth devices.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "__NAME__ uses the camera to take pictures and films you ask for.";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "__NAME__ uses your location also in the background.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "__NAME__ uses your location while you use it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "__NAME__ uses the microphone to record sound you ask for.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "__NAME__ reads the photos you allow.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -243,6 +249,12 @@
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "__NAME__";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "__NAME__ connects to your Bluetooth devices.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "__NAME__ uses the camera to take pictures and films you ask for.";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "__NAME__ uses your location also in the background.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "__NAME__ uses your location while you use it.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "__NAME__ uses the microphone to record sound you ask for.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "__NAME__ reads the photos you allow.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
