@@ -1,5 +1,5 @@
 import MetalCompose
 import SharedApp
 
-// The screens the tools can draw. There is no window yet.
+// The window opens on the first screen; the tools draw all of them into pictures.
 ComposeLinux.main(screens: [("app", { App() })])
