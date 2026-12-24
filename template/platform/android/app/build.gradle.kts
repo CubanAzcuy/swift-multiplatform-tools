@@ -19,4 +19,4 @@ android {
         }
     }
 }
-dependencies { implementation(project(":swiftmultiplatform")) }
+dependencies { rootProject.childProjects.values.filter { it.name != "app" }.forEach { implementation(project(it.path)) } }       // see settings.gradle.kts

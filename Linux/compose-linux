@@ -7,13 +7,12 @@ HERE=$(cd "$(dirname "$SELF")" && pwd)
 . "$HERE/../compose-common.sh"
 # Package.swift takes the modules' folders for this platform.
 export COMPOSE_PLATFORM=linux
-LIBRARY=$(cd "$PLATFORMS/.." && pwd)
 CACHE=$CACHES/compose-linux
 # What is made for the person: screenshots, reports, packages. Inside the app's folder.
 OUT_NAME=.build/linux-out
 
 usage() { cat <<'T'
-compose-linux <command>
+swift-multiplatform linux <command>
 
   check              looks for everything a build needs, and says how to get what is missing
   new <folder>       makes a new app there, for Linux and Android    (--name "My App"  --id com.example.myapp)
@@ -34,18 +33,11 @@ compose-linux <command>
 T
 }
 
-# The packages of their own that an app may use, beside the library's folder: each is told to Package.swift by a variable.
-SIBLINGS="tile:TILE_PATH swift-multiplatform-database:SWIFT_MULTIPLATFORM_DATABASE_PATH"
-siblings() {
-  local s name var folder
-  for s in $SIBLINGS; do
-    name=${s%:*} var=${s#*:}
-    folder=${!var:-$LIBRARY/../$name}
-    if [ -f "$folder/Package.swift" ]; then
-      folder=$(cd "$folder" && pwd); export "$var=$folder" SWIFT_MULTIPLATFORM_PATH=$LIBRARY
-    elif grep -qs "$var" "$PACKAGE/Package.swift"; then
-      echo "MISSING PACKAGE: $name is not at $folder. The app's pages that need it can't work. Put it there or set $var." >&2
-    fi
+# The packages of ours the app is made of: the library, and those that say where to find it. One folder a line.
+ours() {
+  local dir; packages | while IFS= read -r dir; do
+    [ "$dir" != "$PACKAGE" ] || continue
+    if [ -d "$dir/Sources/SwiftMultiplatformMacros" ] || grep -qs SWIFT_MULTIPLATFORM_LOCAL "$dir/Package.swift"; then echo "$dir"; fi
   done
 }
 
@@ -58,7 +50,7 @@ pick_device() {
   SSH_CONFIG=${SSH_CONFIG:-${COMPOSE_SSH_CONFIG:-${saved_config:-$HOME/.ssh/config}}}
   DEVICE=${DEVICE:-$saved_device}
   [ -n "$DEVICE" ] || [ "$(uname -s)" != Linux ] || DEVICE=local
-  [ -n "$DEVICE" ] || [ "${1:-}" = quiet ] || die "This is not a Linux computer. Say which to use: compose-linux device <host> --ssh-config <file>"
+  [ -n "$DEVICE" ] || [ "${1:-}" = quiet ] || die "This is not a Linux computer. Say which to use: swift-multiplatform linux device <host> --ssh-config <file>"
 }
 devices() {
   pick_device quiet
@@ -88,30 +80,27 @@ remote() {
   local ssh=(ssh -o BatchMode=yes) rsh="ssh -o BatchMode=yes"
   [ ! -f "$SSH_CONFIG" ] || { ssh+=(-F "$SSH_CONFIG"); rsh="$rsh -F '$SSH_CONFIG'"; }
   local home; home=$("${ssh[@]}" "$DEVICE" 'echo $HOME' </dev/null) || die "Can't reach $DEVICE over ssh."
-  local lib=$home/compose-linux/lib-$(printf %s "$LIBRARY" | cksum | cut -d' ' -f1) app=
+  # Under their repos' names in one folder, which SWIFT_MULTIPLATFORM_LOCAL names there: that computer needs no GitHub account.
+  local base; base=$home/compose-linux/$(printf %s "$ROOT" | cksum | cut -d' ' -f1)
+  local all=$base/packages app= dir name renames=() list
   local skip=(--exclude .build --exclude .git --exclude .gradle --exclude jniLibs --exclude app/build --exclude host/build --exclude .DS_Store)
-  "${ssh[@]}" "$DEVICE" "mkdir -p $lib" </dev/null
-  rsync -az --delete "${skip[@]}" -e "$rsh" "$LIBRARY/" "$DEVICE:$lib/"
-  local s folder beside=
-  for s in $SIBLINGS; do
-    folder=$(printenv "${s#*:}" || echo "$LIBRARY/../../${s%:*}")
-    [ -f "$folder/Package.swift" ] || continue
-    "${ssh[@]}" "$DEVICE" "mkdir -p $home/compose-linux/siblings/${s%:*}" </dev/null
-    rsync -az --delete "${skip[@]}" -e "$rsh" "$folder/" "$DEVICE:$home/compose-linux/siblings/${s%:*}/"
-    beside="$beside ${s#*:}=$home/compose-linux/siblings/${s%:*}"
-  done
-  if [ -n "$ROOT" ]; then
-    # The library's own folder, for its tests, is already there.
-    if [ "$ROOT" = "$LIBRARY" ]; then app=$lib
-    # An app inside it came along too, and only there do its links to other files of the library lead anywhere.
-    elif [[ $ROOT/ == "$LIBRARY/"* ]]; then app=$lib/${ROOT#"$LIBRARY/"}
-    else
-      app=$home/compose-linux/$(basename "$ROOT")-$(printf %s "$ROOT" | cksum | cut -d' ' -f1)
-      "${ssh[@]}" "$DEVICE" "mkdir -p $app" </dev/null
-      rsync -az --delete "${skip[@]}" -e "$rsh" "$ROOT/" "$DEVICE:$app/"
-    fi
+  "${ssh[@]}" "$DEVICE" "mkdir -p $all $base/tools" </dev/null
+  rsync -az --delete "${skip[@]}" -e "$rsh" "$PLATFORMS/" "$DEVICE:$base/tools/"
+  list=$(ours)
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    name=$(basename "$dir"); [ ! -d "$dir/Sources/SwiftMultiplatformMacros" ] || name=swift-multiplatform
+    rsync -az --delete "${skip[@]}" -e "$rsh" "$dir/" "$DEVICE:$all/$name/"; renames+=(-e "s|$all/$name/|$dir/|g")
+    # An app inside a package came along too, and only there do its links to the package's other files lead anywhere.
+    [[ $ROOT/ != "$dir/"* ]] || app=$all/$name/${ROOT#"$dir/"}
+  done <<<"$list"
+  if [ -z "$app" ]; then
+    app=$base/$(basename "$ROOT"); [ ! -d "$ROOT/Sources/SwiftMultiplatformMacros" ] || app=$all/swift-multiplatform
+    "${ssh[@]}" "$DEVICE" "mkdir -p '$app'" </dev/null
+    rsync -az --delete "${skip[@]}" -e "$rsh" "$ROOT/" "$DEVICE:$app/"
   fi
-  local command; command="cd ${app:-$lib} && SWIFT_MULTIPLATFORM_DIR=$lib$beside SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
+  renames=(-e "s|$app/|$ROOT/|g" ${renames[@]+"${renames[@]}"})
+  local command; command="cd '$app' && SWIFT_MULTIPLATFORM_LOCAL=$all SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $base/tools/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
   local status=0
   if [ "$COMMAND" = debug ]; then
     [ ! -t 0 ] || ssh+=(-t)
@@ -119,8 +108,8 @@ remote() {
     return $status
   fi
   # Paths are said as they are here, so an editor can jump to an error's line.
-  "${ssh[@]}" "$DEVICE" "$command" </dev/null 2>&1 | sed -e "s|${app:-$lib}/|${ROOT:-$LIBRARY}/|g" -e "s|$lib/|$LIBRARY/|g" || status=$?
-  if [ -n "$app" ] && "${ssh[@]}" "$DEVICE" "[ -d $app/$OUT_NAME ]" </dev/null; then
+  "${ssh[@]}" "$DEVICE" "$command" </dev/null 2>&1 | sed "${renames[@]}" || status=$?
+  if "${ssh[@]}" "$DEVICE" "[ -d $app/$OUT_NAME ]" </dev/null; then
     mkdir -p "$PACKAGE/$OUT_NAME"; rsync -az -e "$rsh" "$DEVICE:$app/$OUT_NAME/" "$PACKAGE/$OUT_NAME/"
     say "Results are here too: $PACKAGE/$OUT_NAME"
   fi
@@ -166,13 +155,12 @@ find_app() {
   if app_root; then
     PACKAGE=$ROOT/$(property package); PACKAGE=${PACKAGE%/.}; PACKAGE=${PACKAGE%/}
     PRODUCT=$(property linux); [ -n "$PRODUCT" ] || PRODUCT=$(property product)-linux
-  elif [ "$COMMAND" = test ] && [[ $PWD/ == "$LIBRARY/"* ]]; then ROOT=$LIBRARY; PACKAGE=$LIBRARY; PRODUCT=
-  else die "No app here: this folder has no compose.properties. Make one with: compose-linux new MyApp"; fi
+  elif [ "$COMMAND" = test ] && ROOT=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f "$ROOT/Package.swift" ]; then PACKAGE=$ROOT; PRODUCT=       # a library's tests
+  else die "No app here: this folder has no compose.properties. Make one with: swift-multiplatform linux new MyApp"; fi
 }
 skia() {
-  siblings
   export SKIA_DIR=${SKIA_DIR:-$HOME/dl/skia/current}
-  ls "$SKIA_DIR"/out/*/libskia.a >/dev/null 2>&1 || die "Skia is not there ($SKIA_DIR). compose-linux check says how to get it."
+  ls "$SKIA_DIR"/out/*/libskia.a >/dev/null 2>&1 || die "Skia is not there ($SKIA_DIR). swift-multiplatform linux check says how to get it."
   # Without SDL everything but the window builds.
   export SDL_DIR=${SDL_DIR:-$HOME/dl/sdl/current}
 }
@@ -236,7 +224,7 @@ run_tests() {
     [ -f "$expected/$(basename "$f")" ] || continue
     cmp -s "$f" "$expected/$(basename "$f")" || { echo "  differs from what is recorded: $(basename "$f")"; bad=1; }
   done
-  [ $bad = 0 ] || die "Screens changed. If that is meant: compose-linux test --record"
+  [ $bad = 0 ] || die "Screens changed. If that is meant: swift-multiplatform linux test --record"
 }
 # The shared libraries that don't come with the system.
 toolchain_libraries() { ldd "$1" | awk '$3 ~ /^\// && $3 !~ /^\/(usr\/)?lib\// {print $3}'; }
@@ -259,7 +247,7 @@ audit() {
 }
 profile() {
   local seconds=${ARGS[0]:-10} screen data
-  case $seconds in *[!0-9]*) die "How many seconds? compose-linux profile 10" ;; esac
+  case $seconds in *[!0-9]*) die "How many seconds? swift-multiplatform linux profile 10" ;; esac
   command -v perf >/dev/null || die "perf is not installed: sudo apt install linux-perf"
   perf record -o /dev/null true >/dev/null 2>&1 || die "perf may not record here. Allow it with: sudo sysctl kernel.perf_event_paranoid=1"
   local demangle; demangle=$(tool swift-demangle)
@@ -317,7 +305,7 @@ T
 }
 clean() { rm -rf "${PACKAGE:?}/.build/linux" "${PACKAGE:?}/.build/linux-package" "${PACKAGE:?}/.build/linux-test" "${PACKAGE:?}/.build/linux-out"; say "Cleaned."; }
 new() {
-  new_app; echo "  \"$HERE/compose-linux\" run        (compose-linux check says what is missing)"
+  new_app; echo "  swift-multiplatform linux run        (swift-multiplatform linux check says what is missing)"
 }
 
 COMMAND=${1:-help}; [ $# -gt 0 ] && shift
@@ -337,7 +325,7 @@ case $COMMAND in
     ROOT=; PACKAGE=
     [ $COMMAND = check ] || find_app
     if [ "$DEVICE" != local ]; then remote "$COMMAND" ${PASS[@]+"${PASS[@]}"} ${ARGS[@]+-- "${ARGS[@]}"}
-    elif [ "$(uname -s)" != Linux ]; then die "Linux apps are built on Linux. Pick a computer: compose-linux device <host> --ssh-config <file>"
+    elif [ "$(uname -s)" != Linux ]; then die "Linux apps are built on Linux. Pick a computer: swift-multiplatform linux device <host> --ssh-config <file>"
     else case $COMMAND in test) run_tests ;; *) $COMMAND ;; esac; fi ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;
 esac

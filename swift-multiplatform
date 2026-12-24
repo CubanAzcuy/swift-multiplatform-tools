@@ -2,8 +2,8 @@
 # swift-multiplatform: makes and runs apps in Swift for Android, iPhone, Mac and Linux. `swift-multiplatform help` lists the commands.
 set -euo pipefail
 SELF=${BASH_SOURCE[0]}; while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case $L in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
-PLATFORMS=$(cd "$(dirname "$SELF")" && pwd); HERE=$PLATFORMS/Android
-. "$PLATFORMS/compose-common.sh"
+HERE=$(cd "$(dirname "$SELF")" && pwd)/Android
+. "$HERE/../compose-common.sh"
 
 usage() { cat <<'T'
 swift-multiplatform <command>
@@ -12,6 +12,7 @@ swift-multiplatform <command>
   module <folder>     adds a module to this app, such as feature/search       (--platforms android,apple,linux)
   check               what this computer needs for each platform, and how to get it
   editor              adds Swift Multiplatform to VS Code: new projects, the phone picker, Run and Debug
+  rex [platform]      opens this app in Rex: a tab with the build, and the app's log below it
   link                makes the command work in every folder: `swift multiplatform new MyApp`
 
   android <command>   run, build, test, debug, profile, logs, device …        (swift-multiplatform android help)
@@ -78,7 +79,7 @@ while [ $# -gt 0 ]; do case $1 in
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 case $COMMAND in
-  new) new ;; module) module ;; ios) ios ;; link) link ;; editor) exec "$PLATFORMS/Android/compose-android" editor ;;
+  new) new ;; module) module ;; rex) app_root || die "This is not an app: no compose.properties here or above."; exec "$PLATFORMS/rex/open.sh" "$PLATFORMS/swift-multiplatform" "${TARGET:-android}" "$ROOT" ;; ios) ios ;; link) link ;; editor) exec "$PLATFORMS/Android/compose-android" editor ;;
   check) say "Android"; "$PLATFORMS/Android/compose-android" check || true; if [ "$(uname -s)" = Linux ]; then say "Linux"; "$PLATFORMS/Linux/compose-linux" check || true; else
       say "iPhone and Mac"; bad=0; if xcodebuild -version >/dev/null 2>&1; then row ok "$(xcodebuild -version | head -1)"; else row no Xcode "Get it from the App Store"; fi; fi ;;
   help|-h|--help) usage ;; *) usage; die "Unknown command $COMMAND" ;;

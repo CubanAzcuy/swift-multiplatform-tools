@@ -1,5 +1,5 @@
 // Swift Multiplatform in VS Code: new projects and modules, and the phone's name with Run and Debug in the bottom bar.
-// The work is done by swift-multiplatform, compose-android and the app's own tasks.
+// The work is done by the swift-multiplatform command and the app's own tasks.
 const vscode = require('vscode'), { execFile, spawn } = require('child_process'), fs = require('fs'), path = require('path')
 
 /** swift-multiplatform: from the settings, or written into tool.json by its `editor` command. */
@@ -49,20 +49,10 @@ async function editorPlatform() {
   if (await vscode.window.showInformationMessage(`Autocomplete follows ${one.label} after a reload.`, 'Reload') === 'Reload') vscode.commands.executeCommand('workbench.action.reloadWindow')
 }
 
-let phone, tool
+let phone
 async function task() { return (await vscode.tasks.fetchTasks()).find(t => t.name === 'Android: run') }
-/** compose-android itself: the app's Run task knows where it is. */
-async function find() {
-  if (tool) return tool
-  const t = await task(), root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
-  const p = t?.execution?.process
-  if (p) tool = p.replace('${workspaceFolder}', root)
-  return tool
-}
 async function ask(...args) {
-  const t = await find()
-  if (!t) throw new Error('This folder has no "Android: run" task.')
-  return new Promise((ok, no) => execFile(t, args, { timeout: 15000 }, (e, out, err) => e ? no(new Error((err || e.message).replace(/\x1b\[[0-9;]*m/g, '').trim())) : ok(out)))
+  return new Promise((ok, no) => execFile(command(), ['android', ...args], { timeout: 15000 }, (e, out, err) => e ? no(new Error((err || e.message).replace(/\x1b\[[0-9;]*m/g, '').trim())) : ok(out)))
 }
 async function list() {
   return (await ask('devices')).split('\n').filter(Boolean).map(l => { const [serial, name, picked] = l.split('\t'); return { serial, name, picked: picked === 'picked' } })
@@ -98,11 +88,11 @@ async function run() {
 }
 // Building for the debugger takes a while, and what it says belongs in a window.
 let output
-function prepare(t, root) {
+function prepare(root) {
   output ??= vscode.window.createOutputChannel('Android debugger')
   output.clear()
   return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Building the app for the debugger…', cancellable: true }, (_, cancel) => new Promise((ok, no) => {
-    const child = spawn(t, ['debug-prep'], { cwd: root })
+    const child = spawn(command(), ['android', 'debug-prep'], { cwd: root })
     let json = ''
     child.stdout.on('data', d => json += d)
     child.stderr.on('data', d => output.append(d.toString().replace(/\x1b\[[0-9;]*m/g, '')))
@@ -117,12 +107,10 @@ const provider = {
   provideDebugConfigurations: () => [debugConfig],
   async resolveDebugConfiguration(folder, config) {
     try {
-      const t = await find()
-      if (!t) throw new Error('This folder has no "Android: run" task.')
       const all = await list()
       if (all.length > 1 && !all.some(d => d.picked) && !await pick()) return
       await vscode.workspace.saveAll()
-      const { adapter: path, ...commands } = await prepare(t, (folder || vscode.workspace.workspaceFolders[0]).uri.fsPath)
+      const { adapter: path, ...commands } = await prepare((folder || vscode.workspace.workspaceFolders[0]).uri.fsPath)
       adapter = path
       return { ...debugConfig, ...config, ...commands }
     } catch (e) { vscode.window.showErrorMessage(e.message) }

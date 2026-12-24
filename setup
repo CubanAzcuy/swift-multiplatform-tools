@@ -1,0 +1,37 @@
+#!/bin/bash
+# Sets this computer up for Swift Multiplatform. It says what is missing, asks before it installs anything, and can be run again at any time.
+#   ./setup          asks about each step          ./setup --yes   takes every step it can
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); . "$HERE/compose-common.sh"; PACKAGE=$HERE
+SDK_SUM=02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770      # from swift.org's list of releases, for 6.4.4
+YES=0; [ "${1:-}" != --yes ] || YES=1
+agree() { [ $YES = 0 ] || return 0; [ -t 0 ] || return 1; local a; printf '  %s [y/N] ' "$1"; read -r a || true; [[ $a =~ ^[Yy] ]]; }
+todo=0; later() { printf '  \033[33m–\033[0m %s\n' "$1"; todo=1; }
+
+say "1  Swift $SWIFT_VERSION"
+if swift_ --version 2>/dev/null | grep -q "version $SWIFT_VERSION"; then row ok "Swift $SWIFT_VERSION"
+elif [ -z "$SWIFTLY" ]; then later "Install swiftly from https://swift.org/install, then run setup again."
+elif agree "Install Swift $SWIFT_VERSION with swiftly?"; then "$SWIFTLY" install "$SWIFT_VERSION"
+else later "swiftly install $SWIFT_VERSION"; fi
+
+say "2  Swift for Android"
+if swift_ sdk list 2>/dev/null | grep -q "$SWIFT_SDK"; then row ok "Swift SDK for Android"
+elif ! swift_ --version 2>/dev/null | grep -q "version $SWIFT_VERSION"; then later "After step 1."
+elif agree "Download and install Swift's Android SDK (340 MB, from swift.org)?"; then
+  swift_ sdk install "https://download.swift.org/swift-$SWIFT_VERSION-release/android-sdk/swift-$SWIFT_VERSION-RELEASE/$SWIFT_SDK.artifactbundle.tar.gz" --checksum "$SDK_SUM"
+else later "Without it only iPhone, Mac and Linux apps build."; fi
+
+say "3  The command, in every folder"
+if [ "$(readlink "$HOME/.local/bin/swift-multiplatform" 2>/dev/null)" = "$HERE/swift-multiplatform" ]; then row ok "$HOME/.local/bin/swift-multiplatform"
+elif agree "Link swift-multiplatform into ~/.local/bin?"; then "$HERE/swift-multiplatform" link; else later "$HERE/swift-multiplatform link"; fi
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) later 'Add to ~/.zshrc or ~/.bashrc, and open a new terminal: export PATH="$HOME/.local/bin:$PATH"' ;; esac
+
+say "4  VS Code"
+if command -v code >/dev/null || [ -d "/Applications/Visual Studio Code.app" ]; then
+  if agree "Add new projects, the phone picker, Run and Debug to VS Code?"; then "$HERE/swift-multiplatform" editor; else later "$HERE/swift-multiplatform editor"; fi
+else echo "  Not installed; it is not needed."; fi
+
+say "5  What each platform needs"
+"$HERE/swift-multiplatform" check || true
+[ $todo = 0 ] || { echo; say "The lines with – are still to do. Then run setup again."; exit 0; }
+echo; say "Ready. Your first app:"; echo "  swift-multiplatform new MyApp && cd MyApp && swift-multiplatform android run"

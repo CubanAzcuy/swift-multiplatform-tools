@@ -17,14 +17,18 @@ func module(_ name: String, _ path: String, _ dependencies: [Target.Dependency] 
                    exclude: others.filter { FileManager.default.fileExists(atPath: "\(Context.packageDirectory)/\(path)/\($0)") })
 }
 
-let library = Context.environment["SWIFT_MULTIPLATFORM_DIR"] ?? "__LIBRARY__"
-let ui = Target.Dependency.product(name: "SwiftMultiplatform", package: "SwiftMultiplatform")
+// The libraries come from GitHub; Package.resolved keeps which version, `swift package update` brings the newest. To work on them too, put their
+// repos side by side and set SWIFT_MULTIPLATFORM_LOCAL to that folder.
+func library(_ repo: String) -> Package.Dependency {
+    Context.environment["SWIFT_MULTIPLATFORM_LOCAL"].map { .package(path: "\($0)/\(repo)") } ?? .package(url: "https://github.com/CubanAzcuy/\(repo).git", branch: "main")
+}
+let ui = Target.Dependency.product(name: "SwiftMultiplatform", package: "swift-multiplatform")
 
 let package = Package(
     name: "__PRODUCT__",
     platforms: [.iOS(.v17), .tvOS(.v17), .macOS(.v14)],
     products: [.library(name: "SharedApp", targets: ["SharedApp"])],        // for the Xcode project in platform/ios
-    dependencies: [.package(name: "SwiftMultiplatform", path: library)],
+    dependencies: [library("swift-multiplatform")],
     targets: [
         module("Core", "source/core"),
         module("AppData", "source/data", ["Core"]),        // not "Data": Foundation has a type of that name
@@ -40,9 +44,7 @@ let package = Package(
 switch platform {
 case "android":
     package.products = [.library(name: "__PRODUCT__", type: .dynamic, targets: ["AndroidApp"])]
-    package.targets.append(.target(name: "AndroidApp", dependencies: ["SharedApp", ui], path: "platform/android/swift",
-        // Only what Android calls stays visible, so the linker can drop everything unused.
-        linkerSettings: [.unsafeFlags(["-Xlinker", "--gc-sections", "-Xlinker", "--version-script=\(library)/Platforms/Android/exports.map"], .when(platforms: [.android]))]))
+    package.targets.append(.target(name: "AndroidApp", dependencies: ["SharedApp", ui], path: "platform/android/swift"))
 case "linux":
     package.products = [.executable(name: "__PRODUCT__-linux", targets: ["LinuxApp"])]
     package.targets.append(.executableTarget(name: "LinuxApp", dependencies: ["SharedApp", ui], path: "platform/linux"))

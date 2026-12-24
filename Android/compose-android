@@ -9,7 +9,7 @@ export COMPOSE_PLATFORM=android
 MIN_SDK=29
 
 usage() { cat <<'T'
-compose-android <command>
+swift-multiplatform android <command>
 
   check              looks for everything a build needs, and says how to get what is missing
   new <folder>       makes a new app there    (--name "My App"  --id com.example.myapp)
@@ -41,6 +41,7 @@ export ANDROID_NDK_HOME=$NDK
 TOOLS=$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/ 2>/dev/null | head -1 | sed 's#/$##' || true)
 ADB=$SDK/platform-tools/adb
 CACHE=$CACHES/compose-android
+MACROS=$CACHE/SwiftMultiplatformMacros
 if [ -z "${JAVA_HOME:-}" ]; then
   for d in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" /opt/android-studio/jbr ~/android-studio/jbr; do [ -d "$d" ] && export JAVA_HOME=$d && break; done
 fi
@@ -64,7 +65,7 @@ check() {
 
 # --- the app in this folder
 find_app() {
-  app_root || die "No app here: this folder has no compose.properties. Make one with: compose-android new MyApp"
+  app_root || die "No app here: this folder has no compose.properties. Make one with: swift-multiplatform android new MyApp"
   PRODUCT=$(property product); APP_ID=$(property id); ACTIVITY=$(property activity)
   PACKAGE=$ROOT/$(property package); GRADLE=$ROOT/$(property gradle)
   [ -n "$TOOLS" ] && [ -d "$SDK" ] || { check || true; exit 1; }
@@ -77,15 +78,15 @@ pick_device() {
       *) die "$DEVICE is not connected." ;;
     esac
   fi
-  local all; all=$(connected); [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
-  DEVICE=$(picked "$all"); [ -z "$DEVICE" ] || { say "Using $(name "$DEVICE"). compose-android device picks another."; return; }
+  local all; all=$(connected); [ -n "$all" ] || die "No phone or emulator is connected. swift-multiplatform android check says how."
+  DEVICE=$(picked "$all"); [ -z "$DEVICE" ] || { say "Using $(name "$DEVICE"). swift-multiplatform android device picks another."; return; }
   if [ "$(echo "$all" | wc -l)" -gt 1 ]; then
     if [ -t 0 ] && [ -t 1 ]; then choose; return; fi
     # Nobody to ask: the one on the USB cable, so a TV or phone on Wi-Fi is only used when it is asked for.
     local usb; usb=$(echo "$all" | grep -vE ':[0-9]+$|^emulator-|_adb-tls-connect' || true)
-    if [ -n "$usb" ] && [ "$(echo "$usb" | wc -l)" -eq 1 ]; then all=$usb; say "Using $usb, the one on USB. compose-android device picks another."; fi
+    if [ -n "$usb" ] && [ "$(echo "$usb" | wc -l)" -eq 1 ]; then all=$usb; say "Using $usb, the one on USB. swift-multiplatform android device picks another."; fi
   fi
-  [ "$(echo "$all" | wc -l)" -eq 1 ] || die "More than one phone is connected. Pick one with: compose-android device. Or add one of these:
+  [ "$(echo "$all" | wc -l)" -eq 1 ] || die "More than one phone is connected. Pick one with: swift-multiplatform android device. Or add one of these:
 $(echo "$all" | sed 's/^/  --device /')"
   DEVICE=$all
 }
@@ -117,7 +118,7 @@ editor() {
   mkdir -p "$CACHE"; rm -rf "$CACHE/editor.vsix" "$CACHE/vscode"; cp -R "$HERE/vscode" "$CACHE/vscode"
   printf '{ "tool": "%s" }\n' "$PLATFORMS/swift-multiplatform" >"$CACHE/vscode/extension/tool.json"; (cd "$CACHE/vscode" && zip -qr "$CACHE/editor.vsix" .)
   # Its name before it was Swift Multiplatform: both together would show every button twice.
-  ! "$code" --list-extensions 2>/dev/null | grep -qx swiftmultiplatform.compose-android || "$code" --uninstall-extension swiftmultiplatform.compose-android >/dev/null 2>&1 || true
+  ! "$code" --list-extensions 2>/dev/null | grep -qx metalcompose.compose-android || "$code" --uninstall-extension metalcompose.compose-android >/dev/null 2>&1 || true
   "$code" --install-extension "$CACHE/editor.vsix" --force >/dev/null 2>&1 || die "VS Code did not take the extension: $CACHE/editor.vsix"
   ! app_root || editor_settings "$ROOT"
   say "Added. In a window that is already open: Cmd-Shift-P > Reload Window."
@@ -128,7 +129,7 @@ choose() {
     echo "$all" | grep -qxF "$TARGET" || die "$TARGET is not connected."
     DEVICE=$TARGET; mkdir -p "$CACHE"; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device"; say "From now on: $(name "$DEVICE")"; return
   fi
-  [ -n "$all" ] || die "No phone or emulator is connected. compose-android check says how."
+  [ -n "$all" ] || die "No phone or emulator is connected. swift-multiplatform android check says how."
   say "Which phone?"; for d in $all; do n=$((n+1)); echo "  $n  $(name "$d")"; done
   printf 'Number: '; read -r answer || true
   case $answer in ''|*[!0-9]*) die "That was not a number." ;; esac
@@ -142,13 +143,25 @@ abi() {   # the phone's processor, or the usual one
 }
 # The @Composable compiler plugin, built once per computer (and again when it or Swift changes): it takes minutes.
 macros() {
-  local source=$HERE/../../Sources/SwiftMultiplatformMacros stamp
-  stamp="$SWIFT_VERSION $(cat "$source"/*.swift | cksum)"; MACROS=$CACHE/SwiftMultiplatformMacros
+  library
+  local source=$LIBRARY/Sources/SwiftMultiplatformMacros stamp
+  stamp="$SWIFT_VERSION $(cat "$source"/*.swift | cksum)"
   [ -x "$MACROS" ] && [ "$(cat "$MACROS.version" 2>/dev/null)" = "$stamp" ] && return
-  mkdir -p "$CACHE"; say "Building the @Composable plugin. Only the first time; a few minutes."
-  local dir=$CACHE/plugin-build
-  (PACKAGE=$HERE/../..; unset SWIFT_MULTIPLATFORM_MACROS; swift_ build --target SwiftMultiplatformRuntime -c debug --scratch-path "$dir") >"$CACHE/plugin.log" 2>&1 || { grep error "$CACHE/plugin.log" | head -5; die "That failed. Everything it said: $CACHE/plugin.log"; }
-  local made; made=$(find "$dir" \( -name SwiftMultiplatformMacros -o -name SwiftMultiplatformMacros-tool \) -type f -perm -u+x ! -path '*.dSYM*' | head -1)
+  say "Building the @Composable plugin. Only the first time; a few minutes."
+  # In a package of its own: the library's folder can be a checkout of Swift Package Manager's, where nothing is written.
+  local dir=$CACHE/plugin-build; rm -rf "$dir"; mkdir -p "$dir/Sources/Use"; cp -R "$source" "$dir/Sources/SwiftMultiplatformMacros"; echo >"$dir/Sources/Use/Use.swift"
+  cat >"$dir/Package.swift" <<'T'
+// swift-tools-version:6.0
+import CompilerPluginSupport
+import PackageDescription
+let package = Package(name: "Plugin", platforms: [.macOS(.v14)],
+    dependencies: [.package(url: "https://github.com/swiftlang/swift-syntax.git", "600.0.0"..<"700.0.0")],
+    targets: [.macro(name: "SwiftMultiplatformMacros", dependencies: ["SwiftSyntaxMacros", "SwiftCompilerPlugin", "SwiftSyntaxBuilder"].map { .product(name: $0, package: "swift-syntax") }),
+              .target(name: "Use", dependencies: ["SwiftMultiplatformMacros"])],
+    swiftLanguageModes: [.v5])
+T
+  (PACKAGE=$dir; swift_ build --target Use -c debug) >"$CACHE/plugin.log" 2>&1 || { grep error "$CACHE/plugin.log" | head -5; die "That failed. Everything it said: $CACHE/plugin.log"; }
+  local made; made=$(find "$dir/.build" \( -name SwiftMultiplatformMacros -o -name SwiftMultiplatformMacros-tool \) -type f -perm -u+x ! -path '*.dSYM*' | head -1)
   [ -n "$made" ] || die "The plugin was not where it should be, in $dir"
   cp "$made" "$MACROS.new"; mv "$MACROS.new" "$MACROS"; echo "$stamp" >"$MACROS.version"; rm -rf "$dir"
 }
@@ -212,11 +225,19 @@ dependency_flags() {
     while IFS= read -r line || [ -n "$line" ]; do
       case $line in ""|"#"*) ;; *) here=$dir/Android; package_flags+=("${line//\{dir\}/$here}") ;; esac
     done <"$file"
-  done < <(swift_ package show-dependencies --format json 2>/dev/null | sed -n 's/^ *"path" *: *"\(.*\)",*$/\1/p' | sed 's#\\/#/#g' | sort -u)
+  done < <(packages)
+}
+# The Kotlin a package brings is a Gradle library in its folder Android. settings.gradle.kts reads this list, so an app has only what it uses.
+gradle_modules() {
+  local dir; packages | while IFS= read -r dir; do
+    [ ! -f "$dir/Android/build.gradle.kts" ] || printf '%s\t%s\n' "$(basename "$dir")" "$dir/Android"
+  done >"$PACKAGE/.build/android-modules.txt"
 }
 json_strings() { local a sep=; for a; do a=${a//\\/\\\\}; printf '%s"%s"' "$sep" "${a//\"/\\\"}"; sep=,; done; }
 build() {
-  abi; macros; export SWIFT_MULTIPLATFORM_MACROS=$MACROS
+  # Also before the packages are asked for: with it set the library does without swift-syntax.
+  export SWIFT_MULTIPLATFORM_MACROS=$MACROS
+  abi; macros; gradle_modules
   local jni=$GRADLE/app/src/main/jniLibs so log=$PACKAGE/.build/compose-android.log
   mkdir -p "$PACKAGE/.build" "$jni/$ABI"; say "Swift ($ABI)"
   # Exclusivity checks and the regex module are left out: together 1.5 MB, and speed in every property access.
@@ -237,7 +258,8 @@ build() {
   # What a toolset gives goes to swiftc as it is, so a package's "-Xswiftc" falls away.
   local toolset=$PACKAGE/.build/compose-android-toolset.json i
   for i in ${package_flags[@]+"${!package_flags[@]}"}; do [ "${package_flags[$i]}" != -Xswiftc ] || unset "package_flags[$i]"; done
-  json_strings -static-stdlib -resource-dir "$static" -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined \
+  # Only what Android calls stays visible, so the linker can drop everything unused.
+  json_strings -static-stdlib -resource-dir "$static" -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined -Xlinker --gc-sections -Xlinker "--version-script=$HERE/exports.map" \
     ${package_flags[@]+"${package_flags[@]}"} >"$toolset.options"
   printf '{"schemaVersion":"1.0","swiftCompiler":{"extraCLIOptions":[%s]}}\n' "$(cat "$toolset.options")" >"$toolset"
   rm "$toolset.options"; flags+=(--toolset "$toolset")
@@ -282,7 +304,7 @@ T
 # What the app library weighs and holds. With "quiet" only what is wrong is said.
 audit() {
   local quiet=${1:-} jni=$GRADLE/app/src/main/jniLibs so abi whole bytes f odd= found= bad=0 names=$PACKAGE/.build/audit.nm
-  so=$(ls "$jni"/*/libComposeApp.so 2>/dev/null | head -1 || true); [ -n "$so" ] || die "Nothing is built yet: compose-android build first."
+  so=$(ls "$jni"/*/libComposeApp.so 2>/dev/null | head -1 || true); [ -n "$so" ] || die "Nothing is built yet: swift-multiplatform android build first."
   abi=$(basename "$(dirname "$so")"); whole=$PACKAGE/.build/symbols/$abi/libComposeApp.so
   [ -f "$whole" ] || die "The library with its names is gone ($whole). Build again."
   warn() { printf '\033[33mWarning: %s\033[0m\n' "$*"; bad=1; }
@@ -316,18 +338,18 @@ install() {
 }
 profile() {
   local seconds=${TARGET:-10} sp=$NDK/simpleperf arch=arm64 pid out=$PACKAGE/.build/profile remote=/data/local/tmp/compose-perf
-  case $seconds in *[!0-9]*) die "How many seconds? compose-android profile 10" ;; esac
+  case $seconds in *[!0-9]*) die "How many seconds? swift-multiplatform android profile 10" ;; esac
   command -v python3 >/dev/null || die "The report needs python3."
   local demangle; demangle=$(tool swift-demangle)
   pick_device; abi; [ "$ABI" = arm64-v8a ] || arch=x86_64
-  pid=$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r' || true); [ -n "$pid" ] || die "The app is not running. compose-android run, then profile."
+  pid=$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r' || true); [ -n "$pid" ] || die "The app is not running. swift-multiplatform android run, then profile."
   [ -d "$PACKAGE/.build/symbols/$ABI" ] || die "Build the app first: the names are taken from that build."
   mkdir -p "$out"; rm -f "$out/perf.data" "$out/report.html" "$out/summary.txt"
   "$ADB" -s "$DEVICE" push "$sp/bin/android/$arch/simpleperf" $remote >/dev/null
   "$ADB" -s "$DEVICE" shell "chmod 755 $remote; setprop security.perf_harden 0"
   say "Recording $seconds seconds. Use the app now."
   "$ADB" -s "$DEVICE" shell "$remote record --app $APP_ID -e cpu-clock:u -f 4000 --call-graph fp --duration $seconds -o $remote.data" >"$out/record.log" 2>&1 ||
-    { tail -5 "$out/record.log"; die "Recording failed. The app must be profileable: build it with compose-android run."; }
+    { tail -5 "$out/record.log"; die "Recording failed. The app must be profileable: build it with swift-multiplatform android run."; }
   "$ADB" -s "$DEVICE" pull $remote.data "$out/perf.data" >/dev/null; "$ADB" -s "$DEVICE" shell "rm -f $remote $remote.data"
   say "Report"
   # The system's libraries come from the phone (kept for next time), the app's from the build with its names.
@@ -439,7 +461,7 @@ run() {
   install
   "$ADB" -s "$DEVICE" shell 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard'
   "$ADB" -s "$DEVICE" shell am start -n "$APP_ID/$ACTIVITY" >/dev/null; sleep 2
-  if [ -n "$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r')" ]; then say "Running. compose-android logs shows what it prints."
+  if [ -n "$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r')" ]; then say "Running. swift-multiplatform android logs shows what it prints."
     if "$ADB" -s "$DEVICE" shell dumpsys window | grep -qE 'mCurrentFocus=.*(Bouncer|NotificationShade)'; then echo "The phone is locked: unlock it to see the app."; fi
   else crash; die "The app stopped right after it started. Above is why."; fi
 }
@@ -454,7 +476,7 @@ crash() {
   [ -n "$out" ] && echo "$out" | "$(command -v swift-demangle || echo cat)" | head -60 || say "No crash found."
 }
 new() {
-  new_app; echo "  \"$HERE/compose-android\" run        (or open the folder in VS Code and press Cmd-Shift-B)"
+  new_app; echo "  swift-multiplatform android run        (or open the folder in VS Code and press Cmd-Shift-B)"
 }
 
 COMMAND=${1:-help}; [ $# -gt 0 ] && shift

@@ -25,6 +25,24 @@ app_root() {
   ROOT=$PWD
   while [ ! -f "$ROOT/compose.properties" ]; do [ "$ROOT" = / ] && return 1; ROOT=$(dirname "$ROOT"); done
 }
+# The folders of the packages the app is made of, one a line, as Swift Package Manager has them: checkouts from GitHub, or folders on this
+# computer when SWIFT_MULTIPLATFORM_LOCAL is set. Asked again when a manifest, the platform or that variable changed.
+packages() {
+  local list=$PACKAGE/.build/packages-$COMPOSE_PLATFORM.txt key="# ${SWIFT_MULTIPLATFORM_LOCAL:-GitHub}" json
+  if [ ! -s "$list" ] || [ "$(head -1 "$list")" != "$key" ] || [ "$PACKAGE/Package.swift" -nt "$list" ] || [ "$PACKAGE/Package.resolved" -nt "$list" ]; then
+    mkdir -p "$PACKAGE/.build"
+    json=$(swift_ package show-dependencies --format json 2>"$list.log") || { grep -E 'error|fatal' "$list.log" | head -5 >&2; die "Swift Package Manager could not get the app's packages. Everything it said: $list.log
+If it could not log in to GitHub: gh auth login, then gh auth setup-git"; }
+    { echo "$key"; printf '%s\n' "$json" | sed -n 's/^ *"path" *: *"\(.*\)",*$/\1/p' | sed 's#\\/#/#g' | awk '!seen[$0]++'; } >"$list.new"; mv "$list.new" "$list"
+  fi
+  sed 1d "$list"
+}
+# Swift Multiplatform itself, among them.
+library() {
+  local all p; all=$(packages) || exit 1
+  while IFS= read -r p; do [ ! -d "$p/Sources/SwiftMultiplatformMacros" ] || { LIBRARY=$p; return; }; done <<<"$all"
+  die "This app does not use Swift Multiplatform: it is not among the dependencies in Package.swift."
+}
 mb() { awk -v b="$1" 'BEGIN{printf "%.1f MB", b/1048576}'; }
 # The modules that take the most room. $1: the output of `nm -S --radix=d --defined-only`.
 biggest() {
@@ -55,7 +73,6 @@ new_app() {
   local name=${NAME:-$folder} id=${ID:-com.example.$(echo "$product" | tr 'A-Z' 'a-z')}
   [[ $id =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]] || die "$id is not a valid app id. Use lowercase words with dots, such as com.example.myapp"
   mkdir -p "$TARGET"; cp -R "$PLATFORMS/template/." "$TARGET/"; TARGET=$(cd "$TARGET" && pwd)
-  local library; library=$(cd "$PLATFORMS/.." && pwd)
   esc() { printf '%s' "$1" | sed -e 's/[&|\\]/\\&/g'; }
   find "$TARGET" -type f ! -name '*.jar' -print0 | while IFS= read -r -d '' f; do
     local shown=$name
@@ -63,8 +80,7 @@ new_app() {
       *.xml) shown=$(printf '%s' "$name" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/"/\&quot;/g') ;;
       *.swift|*.pbxproj|*.yml) shown=$(printf '%s' "$name" | sed -e 's/[\"]/\\&/g') ;;
     esac
-    sed -e "s|__PRODUCT__|$product|g" -e "s|__NAME__|$(esc "$shown")|g" -e "s|__ID__|$id|g" -e "s|__LIBRARY__|$(esc "$library")|g" \
-      -e "s|__TOOL__|$(esc "$PLATFORMS/Android/compose-android")|g" -e "s|__LINUX_TOOL__|$(esc "$PLATFORMS/Linux/compose-linux")|g" \
+    sed -e "s|__PRODUCT__|$product|g" -e "s|__NAME__|$(esc "$shown")|g" -e "s|__ID__|$id|g" \
       -e "s|__MACROS__|$(esc "$CACHES/compose-android/SwiftMultiplatformMacros")|g" -e "s|__SDK__|$SWIFT_SDK|g" -e "s|__SWIFT__|$SWIFT_VERSION|g" "$f" >"$f.new"
     [ ! -x "$f" ] || chmod +x "$f.new"; mv "$f.new" "$f"
   done
