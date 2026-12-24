@@ -19,7 +19,7 @@ swift-multiplatform android <command>
   device [serial]    picks the phone to use from now on, when more than one is connected
   devices [--json]   lists them (also: device --json)
   editor             adds a phone picker, Run and Debug buttons to VS Code's bottom bar
-  logs               shows what the app prints, until Ctrl-C
+  logs               shows what the app prints, until Ctrl-C      (--follow: also when it starts again)
   profile [seconds]  records where the running app spends its time (10 s), and makes a report
   debug              builds it debuggable and opens lldb on it     (--break App.swift:12, as often as needed)
   debug-prep         the same, but prints what an editor needs to attach; debug-end cleans up
@@ -467,7 +467,21 @@ run() {
     if "$ADB" -s "$DEVICE" shell dumpsys window | grep -qE 'mCurrentFocus=.*(Bouncer|NotificationShade)'; then echo "The phone is locked: unlock it to see the app."; fi
   else crash; die "The app stopped right after it started. Above is why."; fi
 }
+# Every start of the app, until Ctrl-C.
+follow() {
+  pick_device; local pid old=none job=; say "What the app prints. Waiting for it to start."
+  trap '[ -z "$job" ] || kill "$job" 2>/dev/null' EXIT
+  while :; do
+    pid=$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" </dev/null 2>/dev/null | tr -d '\r' || true)
+    if [ "$pid" != "$old" ]; then
+      [ -z "$job" ] || { kill "$job" 2>/dev/null || true; wait "$job" 2>/dev/null || true; }; job=; old=$pid
+      if [ -n "$pid" ]; then say "Started ($pid)"; "$ADB" -s "$DEVICE" logcat -v tag --pid="$pid" Swift:V AndroidRuntime:E libc:F '*:S' </dev/null & job=$!; fi
+    fi
+    sleep 2
+  done
+}
 logs() {
+  if [ $FOLLOW = 1 ]; then follow; fi
   pick_device; local pid; pid=$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r' || true); [ -n "$pid" ] || die "The app is not running."
   "$ADB" -s "$DEVICE" logcat -v tag --pid="$pid" Swift:V AndroidRuntime:E libc:F '*:S'
 }
@@ -482,14 +496,14 @@ new() {
 }
 
 COMMAND=${1:-help}; [ $# -gt 0 ] && shift
-DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; BREAKS=(); JSON=0; TARGET=; NAME=; ID=
+DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; BREAKS=(); JSON=0; FOLLOW=0; TARGET=; NAME=; ID=
 while [ $# -gt 0 ]; do case $1 in
-  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --break) BREAKS+=("$2"); shift 2 ;; --json) JSON=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
+  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --break) BREAKS+=("$2"); shift 2 ;; --json) JSON=1; shift ;; --follow) FOLLOW=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 [ "$RELEASE$DEBUGGABLE" != 11 ] || die "A release build cannot be debuggable: leave out --release."
 case $COMMAND in
-  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
+  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; pick) pick_device; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device" ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
   debug-end) find_app; pick_device >&2; debug_stop ;; logs) find_app; logs ;; crash) find_app; crash ;;
   clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;
