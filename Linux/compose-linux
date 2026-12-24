@@ -21,7 +21,7 @@ compose-linux <command>
   device <name>      uses that one from now on     (--ssh-config <file>;  "local" is this computer)
   build              builds the app in this folder, fast and with names (--release: without names, to ship)
   test               runs the app's tests and draws every screen; differing from Tests/Screenshots fails (--record)
-  run                builds and starts it; there is no window yet, so it draws its first screen
+  run                builds and opens its window (on another computer: on that one's desktop)
   shot [screen…]     screenshots, in .build/linux-out/shots   (--size 393x852@2)
   audit              size, shared libraries, full Foundation; what takes the space
   profile [seconds]  records with perf where the time goes (10 s)
@@ -114,8 +114,13 @@ check() {
   if command -v clang++ >/dev/null || command -v g++ >/dev/null; then row ok "C++ compiler"; else row no "C++ compiler" "sudo apt install clang"; fi
   if ls "$skia"/out/*/libskia.a >/dev/null 2>&1; then row ok "Skia  $skia"
   else row no "Skia" "$HERE/get-skia.sh   (needs curl and unzip; 48 MB, arm64 only so far)"; fi
+  if [ -f "${SDL_DIR:-$HOME/dl/sdl/current}/lib/libSDL3.a" ]; then row ok "SDL (the window)"
+  else row no "SDL (only for the window)" "$HERE/get-sdl.sh   (needs cmake, ninja and the headers below)"; fi
   local header package
-  for header in fontconfig/fontconfig.h:libfontconfig-dev ft2build.h:libfreetype-dev openssl/evp.h:libssl-dev curl/curl.h:libcurl4-openssl-dev; do
+  for header in fontconfig/fontconfig.h:libfontconfig-dev ft2build.h:libfreetype-dev openssl/evp.h:libssl-dev curl/curl.h:libcurl4-openssl-dev \
+      X11/Xlib.h:libx11-dev X11/extensions/Xext.h:libxext-dev X11/extensions/Xrandr.h:libxrandr-dev X11/Xcursor/Xcursor.h:libxcursor-dev X11/extensions/Xfixes.h:libxfixes-dev \
+      X11/extensions/XInput2.h:libxi-dev X11/extensions/scrnsaver.h:libxss-dev X11/extensions/XTest.h:libxtst-dev wayland-client.h:libwayland-dev xkbcommon/xkbcommon.h:libxkbcommon-dev \
+      EGL/egl.h:libegl-dev GLES2/gl2.h:libgles-dev xf86drm.h:libdrm-dev gbm.h:libgbm-dev dbus/dbus.h:libdbus-1-dev ibus.h:libibus-1.0-dev libudev.h:libudev-dev libdecor.h:libdecor-0-dev; do
     package=${header#*:}; header=${header%:*}
     if [ -n "$(find /usr/include -maxdepth 4 -path "*/$header" 2>/dev/null | head -1)" ]; then row ok "$package"
     else row no "$package" "sudo apt install $package"; fi
@@ -140,6 +145,8 @@ find_app() {
 skia() {
   export SKIA_DIR=${SKIA_DIR:-$HOME/dl/skia/current}
   ls "$SKIA_DIR"/out/*/libskia.a >/dev/null 2>&1 || die "Skia is not there ($SKIA_DIR). compose-linux check says how to get it."
+  # Without SDL everything but the window builds.
+  export SDL_DIR=${SDL_DIR:-$HOME/dl/sdl/current}
 }
 environment() { skia; OUT=$PACKAGE/$OUT_NAME; mkdir -p "$OUT"; }
 # $1: release or debug; then more flags. Sets BIN. SCRATCH keeps builds that differ in flags apart.
@@ -171,7 +178,16 @@ draw() {
   for s in $all; do "$BIN" shot "$s" "$w" "$h" "$d" "$dir/$s.png" || die "Drawing $s failed."; echo "  $dir/$s.png"; done
 }
 shot() { environment; compile "$(kind)"; say "Screenshots"; draw "$OUT/shots" ${ARGS[@]+"${ARGS[@]}"}; }
-run() { environment; compile "$(kind)"; say "Running"; (cd "$OUT" && "$BIN" ${ARGS[@]+"${ARGS[@]}"}); }
+# In the app's folder, so that assets/ is found. A shell from ssh has no display: take the one of the person who is logged in.
+run() {
+  environment; compile "$(kind)"; say "Running"
+  if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+    local socket; socket=$(ls "/run/user/$(id -u)" 2>/dev/null | grep -m1 -E '^wayland-[0-9]+$' || true)
+    [ -z "$socket" ] || export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=$socket
+    [ -n "$socket" ] || die "No display here. Log in to the desktop of that computer first."
+  fi
+  (cd "$PACKAGE" && "$BIN" ${ARGS[@]+"${ARGS[@]}"})
+}
 run_tests() {
   skia
   if [ -d "$PACKAGE/Tests" ]; then
