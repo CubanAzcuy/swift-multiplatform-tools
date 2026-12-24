@@ -1,7 +1,7 @@
 # Making a Linux app
 
-There is no window yet. A Linux app builds, its screens are drawn with Skia into pictures, and it can be tested, measured,
-debugged and packaged. That is all so far.
+A Linux app opens a window (SDL3, Skia on OpenGL ES) on Wayland or X11. Its screens can also be drawn into pictures, to
+test, measure, debug and package them without a display.
 
 ```
 Platforms/swift-multiplatform new ~/MyApp       one app for Android, iPhone, Mac and Linux: APP_FOLDERS.md
@@ -25,7 +25,8 @@ name the files on your computer. `--device <name>` uses another one once; `--dev
 
 `compose-linux check` lists it, with the command to install what is missing. It installs nothing itself. It needs Swift
 6.4.4 (swiftly), a C++ compiler, the headers of fontconfig, freetype, OpenSSL and curl, fonts, and Skia
-(`Platforms/Linux/get-skia.sh`, arm64 only so far).
+(`Platforms/Linux/get-skia.sh`, arm64 only so far). For the window: cmake, ninja, the Wayland, X11, EGL and D-Bus headers,
+and SDL (`Platforms/Linux/get-sdl.sh` builds the pinned release). Without SDL everything but the window builds.
 
 ## Commands
 
@@ -33,7 +34,7 @@ name the files on your computer. `--device <name>` uses another one once; `--dev
 |---|---|
 | `build` | optimised, with names. `--release` also makes a copy without names, `--debug` builds unoptimised |
 | `test` | runs `Tests/`, draws every screen, fails when one differs from `Tests/Screenshots`; `--record` keeps them |
-| `run` | builds and starts it: it draws its first screen |
+| `run` | builds it and opens its window; from a Mac, on the desktop of the Linux computer |
 | `shot [screen…]` | screenshots in `.build/linux-out/shots`; `--size 393x852@2` is width x height @ density |
 | `audit` | size, shared libraries, whether full Foundation is in, the biggest modules |
 | `profile [seconds] [screen]` | composes and draws a screen again and again under perf; names the busiest functions |
@@ -52,10 +53,12 @@ perf needs the system's permission: `sudo sysctl kernel.perf_event_paranoid=1`.
 
 ```swift
 // app/linux/main.swift
-ComposeLinux.main(screens: [("app", { App() })])
+ComposeLinux.main(title: "My App", icon: "assets/icon.png", state: WindowState(size: CGSize(width: 900, height: 600)),
+                  screens: [("app", { App() })])
 ```
 
-The screens listed there are what `shot`, `test`, `profile` and `debug` can draw. Put files the app reads in `assets/`
+Started without arguments, the app opens its window on the first screen. The screens listed there are what `shot`, `test`,
+`profile` and `debug` can draw. Put files the app reads in `assets/`
 (`ComposeLinux.assets` says where they are) and fonts it brings along in `fonts/`.
 
 ## The package
@@ -69,9 +72,26 @@ glibc, libstdc++, fontconfig, freetype and fonts.
 The app's folder has tasks named "Linux: …" under Terminal > Run Task. They use the computer picked with
 `compose-linux device`. There is no breakpoint debugging of Linux apps in VS Code yet.
 
+## The window
+
+As Compose for desktop does it:
+
+- A mouse click presses, a mouse drag selects and never scrolls, fingers scroll. Escape is Back, Tab moves the focus.
+- A wheel notch scrolls √height × 3 pixels, smoothed over 100 ms at most; a touchpad moves the content at once. Shift turns
+  the wheel sideways. Nothing flings after the wheel.
+- Text comes from the desktop's input method, with composing text and the candidates at the caret.
+- Without the focus the lifecycle is started, minimised it is created.
+- What `rememberSaveable` has is written to `~/.local/state/<app>/saved-state` when the window loses the focus or closes,
+  and comes back at the next start.
+- The window's frame is the desktop's. Dark or light follows the desktop.
+- `WindowState` places the window: `placement` (floating, maximised, full screen), `isMinimized`, `size` in dp.
+
+`COMPOSE_SOFTWARE=1` draws without the GPU, `COMPOSE_FRAME_LOG=1` prints each frame's times, `COMPOSE_WINDOW_SHOT=<png>`
+writes each frame into a picture, `COMPOSE_QUIT_AFTER=<frames>` closes the window.
+
 ## What doesn't exist yet
 
-- A window: nothing shows on a screen.
-- Input: no mouse, touch, keyboard or text input; no clipboard, no screen reader.
-- Desktop integration: no portals, desktop files, icons or settings. No Flatpak or AppImage.
+- A screen reader, drag and drop, the primary selection, file dialogs, notifications.
+- The desktop's accent colour, fonts and text scale; themes for GNOME, KDE Plasma, COSMIC and Cinnamon.
+- Desktop files and icons, Flatpak or AppImage.
 - x86_64: Skia's checksum is only there for arm64.

@@ -114,6 +114,10 @@ check() {
   if command -v clang++ >/dev/null || command -v g++ >/dev/null; then row ok "C++ compiler"; else row no "C++ compiler" "sudo apt install clang"; fi
   if ls "$skia"/out/*/libskia.a >/dev/null 2>&1; then row ok "Skia  $skia"
   else row no "Skia" "$HERE/get-skia.sh   (needs curl and unzip; 48 MB, arm64 only so far)"; fi
+  local tool
+  for tool in cmake:cmake ninja:ninja-build pkg-config:pkg-config; do
+    if command -v ${tool%:*} >/dev/null; then row ok "${tool#*:}"; else row no "${tool#*:} (only for the window)" "sudo apt install ${tool#*:}"; fi
+  done
   if [ -f "${SDL_DIR:-$HOME/dl/sdl/current}/lib/libSDL3.a" ]; then row ok "SDL (the window)"
   else row no "SDL (only for the window)" "$HERE/get-sdl.sh   (needs cmake, ninja and the headers below)"; fi
   local header package
