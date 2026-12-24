@@ -1,0 +1,76 @@
+# Swift Multiplatform Tools
+
+Everything to start an app with [Swift Multiplatform](https://github.com/CubanAzcuy/swift-multiplatform): one command that makes, builds, runs and debugs it, and
+buttons for VS Code.
+
+> [!WARNING]
+> **Vibe coded and highly experimental.** Almost all of this code was written by AI, directed by one person. It is not ready for real products:
+> expect bugs, missing parts and changes that break your code without notice.
+
+## Set up a computer
+
+You need a Mac (or Linux, for Linux apps), git, and [swiftly](https://swift.org/install). For Android also [Android Studio](https://developer.android.com/studio) with an NDK, for
+iPhone and Mac [Xcode](https://apps.apple.com/app/xcode/id497799835).
+
+```sh
+git clone https://github.com/CubanAzcuy/swift-multiplatform-tools.git
+swift-multiplatform-tools/setup
+```
+
+`setup` installs Swift 6.4.4 and Swift's Android SDK, puts the command on your PATH and adds the VS Code extension. It asks before each step, says what is missing
+and how to get it, and can be run again at any time.
+
+While the repos are private, git has to be logged in: `gh auth login`, then `gh auth setup-git`.
+
+## Your own app
+
+```sh
+swift-multiplatform new MyApp --name "My App" --id com.example.myapp
+cd MyApp
+swift-multiplatform android run      # on the phone or emulator that is connected
+swift-multiplatform ios              # opens the Xcode project, for iPhone and Mac
+swift-multiplatform linux run        # on Linux, or from a Mac on a Linux computer over ssh
+```
+
+The app is a Swift package. All screens are in `source/`, shared by every platform; `platform/` has each platform's own project. The first build takes some minutes, later
+ones seconds.
+
+| Command | Does |
+|---|---|
+| `new <folder>` | Makes an app |
+| `module feature/search` | Adds a module to it |
+| `android run`, `build`, `test`, `debug`, `logs`, `crash`, `profile`, `audit` | [Android](docs/ANDROID_APP.md) |
+| `linux run`, `build`, `test`, `shot`, `package`, `debug` | [Linux](docs/LINUX_APP.md) |
+| `ios` | Opens the Xcode project |
+| `check` | What this computer has and lacks |
+| `editor` | Adds the VS Code extension |
+| `rex` | Opens the app in [Rex](docs/REX.md) |
+
+## VS Code
+
+Open the app's folder and press Cmd-Shift-B to run it on Android. The bottom bar has the phone, Run and Debug; new projects are under File > New File. The
+rest is under Terminal > Run Task.
+
+## Add a library
+
+| Package | What it is |
+|---|---|
+| [swift-multiplatform-navigation](https://github.com/CubanAzcuy/swift-multiplatform-navigation) | Pages and going back |
+| [swift-multiplatform-http](https://github.com/CubanAzcuy/swift-multiplatform-http) | HTTP |
+| [swift-multiplatform-storage](https://github.com/CubanAzcuy/swift-multiplatform-storage) | Settings, secrets, encrypted files |
+| [swift-multiplatform-database](https://github.com/CubanAzcuy/swift-multiplatform-database) | SQLite, written as SQL |
+| [swift-multiplatform-platform](https://github.com/CubanAzcuy/swift-multiplatform-platform) | Permissions, camera, pickers, sharing |
+| [swift-multiplatform-player](https://github.com/CubanAzcuy/swift-multiplatform-player), [-video](https://github.com/CubanAzcuy/swift-multiplatform-video) | Video |
+| [tile](https://github.com/CubanAzcuy/tile) | Images from the network |
+
+In the app's `Package.swift`, add `library("swift-multiplatform-http")` to `dependencies`, and the product to the module that uses it:
+
+```swift
+.product(name: "SwiftMultiplatformHttp", package: "swift-multiplatform-http")
+```
+
+What a library needs on Android comes along by itself.
+
+## License
+
+Apache License 2.0, in [LICENSES](LICENSES). `Android/icu` holds data of [ICU](Android/icu/LICENSE).

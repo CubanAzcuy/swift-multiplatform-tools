@@ -4,9 +4,9 @@ A Linux app opens a window (SDL3, Skia on OpenGL ES) on Wayland or X11. Its scre
 test, measure, debug and package them without a display.
 
 ```
-Platforms/swift-multiplatform new ~/MyApp       one app for Android, iPhone, Mac and Linux: APP_FOLDERS.md
-cd ~/MyApp && …/compose-linux check             what is installed, what is missing
-…/compose-linux test                            tests and screenshots
+swift-multiplatform new ~/MyApp       one app for Android, iPhone, Mac and Linux: [its folders](https://github.com/CubanAzcuy/swift-multiplatform/blob/main/docs/multiplatform/APP_FOLDERS.md)
+cd ~/MyApp && swift-multiplatform linux check             what is installed, what is missing
+swift-multiplatform linux test                            tests and screenshots
 ```
 
 ## On another computer
@@ -14,8 +14,8 @@ cd ~/MyApp && …/compose-linux check             what is installed, what is mis
 Linux apps are built on Linux. From a Mac, name a computer that ssh reaches without asking for a password:
 
 ```
-compose-linux devices --ssh-config ~/.ssh/config          the computers in it
-compose-linux device my-box --ssh-config ~/.ssh/config    use this one from now on
+swift-multiplatform linux devices --ssh-config ~/.ssh/config          the computers in it
+swift-multiplatform linux device my-box --ssh-config ~/.ssh/config    use this one from now on
 ```
 
 Every command then copies the library and the app there, runs there and brings `.build/linux-out` back. Error messages
@@ -23,10 +23,10 @@ name the files on your computer. `--device <name>` uses another one once; `--dev
 
 ## What the computer needs
 
-`compose-linux check` lists it, with the command to install what is missing. It installs nothing itself. It needs Swift
+`swift-multiplatform linux check` lists it, with the command to install what is missing. It installs nothing itself. It needs Swift
 6.4.4 (swiftly), a C++ compiler, the headers of fontconfig, freetype, OpenSSL and curl, fonts, and Skia
-(`Platforms/Linux/get-skia.sh`, arm64 only so far). For the window: cmake, ninja, the Wayland, X11, EGL and D-Bus headers,
-and SDL (`Platforms/Linux/get-sdl.sh` builds the pinned release). Without SDL everything but the window builds.
+(`Linux/get-skia.sh`, arm64 only so far). For the window: cmake, ninja, the Wayland, X11, EGL and D-Bus headers,
+and SDL (`Linux/get-sdl.sh` builds the pinned release). Without SDL everything but the window builds.
 
 ## Commands
 
@@ -63,14 +63,14 @@ Started without arguments, the app opens its window on the first screen. The scr
 
 ## The package
 
-`compose-linux package` makes `<name>-linux-<arch>/` with a start script, the program (Swift's libraries are inside it),
+`swift-multiplatform linux package` makes `<name>-linux-<arch>/` with a start script, the program (Swift's libraries are inside it),
 assets, fonts and `REQUIRES.txt`. Unpack it on a system at least as new and start the script. The system provides
 glibc, libstdc++, fontconfig, freetype and fonts.
 
 ## In VS Code
 
 The app's folder has tasks named "Linux: …" under Terminal > Run Task. They use the computer picked with
-`compose-linux device`. There is no breakpoint debugging of Linux apps in VS Code yet.
+`swift-multiplatform linux device`. There is no breakpoint debugging of Linux apps in VS Code yet.
 
 ## The window
 

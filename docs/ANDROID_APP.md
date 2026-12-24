@@ -1,16 +1,15 @@
 # Making an Android app
 
 ```
-Platforms/Android/compose-android check                          what is installed, what is missing
-Platforms/swift-multiplatform new ~/MyApp --id com.me.myapp  a new app
-cd ~/MyApp && …/compose-android run                              build, install, start
+swift-multiplatform android check                       what is installed, what is missing
+swift-multiplatform new ~/MyApp --id com.me.myapp  a new app
+cd ~/MyApp && swift-multiplatform android run                              build, install, start
 ```
 
-To type less: `ln -s "$PWD/Platforms/Android/compose-android" /usr/local/bin/`.
+`setup` puts the command on your PATH.
 
 **In VS Code:** open the app's folder and press Cmd-Shift-B to run it. Terminal > Run Task has the rest: release version, logs,
 last crash, setup check. Install the Swift extension for completion; the app's folder already tells it to use the Android SDK.
-The library's own folder has a task for making a new app.
 
 | Command | Does |
 |---|---|
@@ -24,10 +23,10 @@ The library's own folder has a task for making a new app.
 | `devices` | the phones; `--json` for a program |
 | `clean` | deletes the app's build files |
 
-`compose-android editor` adds three buttons to VS Code's bottom bar: the phone (click it for a list), Run and Debug.
+`swift-multiplatform editor` adds three buttons to VS Code's bottom bar: the phone (click it for a list), Run and Debug.
 It is needed once per computer, and again after an update of this library. Compile errors show under Problems; click one to go to the line.
 
-Without it, `compose-android device` (in VS Code: Terminal > Run Task > "Android: pick the phone") picks one from a list and
+Without it, `swift-multiplatform android device` (in VS Code: Terminal > Run Task > "Android: pick the phone") picks one from a list and
 remembers it; `--device <serial>` uses another one once, `--release` makes the small version. It is signed with the debug key: set your own in
 `android/app/build.gradle.kts` before publishing.
 
@@ -42,7 +41,7 @@ recorded. `--debug` makes a debuggable app, which is much slower. Don't judge sp
 
 ## Size check
 
-`compose-android audit` looks at the library of the last build. It warns if `libComposeApp.so` is over 20 MB, if it is not
+`swift-multiplatform android audit` looks at the library of the last build. It warns if `libComposeApp.so` is over 20 MB, if it is not
 aligned for 16 KB pages, or if full Foundation or ICU is inside. It lists the biggest modules. `build --release` runs it too
 and only speaks up when something is wrong. The usual fix for Foundation is `import FoundationEssentials` in the app and in
 the packages it uses.
@@ -50,8 +49,8 @@ the packages it uses.
 ## Where the time goes
 
 ```
-compose-android run
-compose-android profile 10      then use the app for ten seconds
+swift-multiplatform android run
+swift-multiplatform android profile 10      then use the app for ten seconds
 ```
 
 It prints the 25 most expensive functions of the main thread, with their own time only, and writes a full report with
@@ -63,7 +62,7 @@ over. It needs python3.
 In VS Code: press Debug in the bottom bar, or F5. Set breakpoints in Swift files before or after. It builds a debuggable
 app, starts it and attaches. Stop ends the session and tidies up.
 
-In a terminal: `compose-android debug --break App.swift:12`. This is lldb: `bt` shows where you are, `n` steps, `c` goes on,
+In a terminal: `swift-multiplatform android debug --break App.swift:12`. This is lldb: `bt` shows where you are, `n` steps, `c` goes on,
 Ctrl-C stops a running app, `quit` leaves. Attaching is slow the first time, while lldb copies the phone's libraries.
 If the session ends before the app was let go, the app is stopped, so no "waiting for debugger" box stays on the phone.
 Another editor can use `debug-prep`, which prints what to attach with, as JSON.
@@ -74,7 +73,7 @@ function's last line. Breakpoints in other functions, such as logic the screens 
 debugger a composable's parameters can still be read.
 
 Swift is built the same way as for `run`, so some variables are optimised away. To see more of them, build once with
-`SWIFT_FLAGS="-Xswiftc -Onone" compose-android debug`. That rebuilds everything.
+`SWIFT_FLAGS="-Xswiftc -Onone" swift-multiplatform android debug`. That rebuilds everything.
 
 ## What is in an app
 
@@ -82,9 +81,9 @@ Swift is built the same way as for `run`, so some variables are optimised away. 
 Package.swift              one shared target, and a thin one for each platform
 source/app/App.swift       the whole app: App(). Every platform shows it
 platform/android/swift/    what only Android needs: compose_main, which it calls
-source/core, data, feature modules; all folders: APP_FOLDERS.md
+source/core, data, feature modules; all folders: [its folders](https://github.com/CubanAzcuy/swift-multiplatform/blob/main/docs/multiplatform/APP_FOLDERS.md)
 tests/core/                tests of the logic
-compose.properties         names for compose-android and compose-linux
+compose.properties         names for swift-multiplatform android and swift-multiplatform linux
 platform/android/          an ordinary Gradle project; open it in Android Studio if you like
 ```
 
