@@ -24,30 +24,42 @@ new() {
   [ "$(uname -s)" != Darwin ] || echo "  $(basename "$0") ios            for iPhone and Mac, in Xcode"
   echo "  $(basename "$0") android run    for Android"; echo "  $(basename "$0") linux run      for Linux"
 }
-# feature/search becomes the folder feature/search and the module FeatureSearch.
+# feature/search becomes the folder source/feature/search and the module FeatureSearch. Apps made before source/ existed: feature/search.
 module() {
   [ -n "$TARGET" ] || die "Which? $(basename "$0") module feature/search"
   app_root || die "This is not an app: no compose.properties here or above."
   [[ $TARGET =~ ^[a-z][a-z0-9]*(/[a-z][a-z0-9]*)*$ ]] || die "Use lowercase folders, such as feature/search"
-  local marker="// swift-multiplatform module: new ones come above this line" name p
+  local marker="// swift-multiplatform module: new ones come above this line" name p folder
+  TARGET=${TARGET#source/}; folder=$TARGET; [ ! -d "$ROOT/source" ] || folder=source/$TARGET
   name=$(printf %s "$TARGET" | tr / '\n' | awk '{printf "%s%s", toupper(substr($0,1,1)), substr($0,2)}')
+  [ "$name" != Data ] || name=AppData       # Foundation has a type called Data
   grep -qF "$marker" "$ROOT/Package.swift" || die "Package.swift has no line \"$marker\". Add it among the targets, or the module by hand."
   ! grep -qF "\"$name\"" "$ROOT/Package.swift" || die "$name is in Package.swift already."
-  [ ! -e "$ROOT/$TARGET" ] || die "$TARGET exists already."
-  mkdir -p "$ROOT/$TARGET"
-  printf 'import MetalCompose\nimport MetalComposeRuntime\n\n@Composable\npublic func %sScreen() {\n    BasicText("%s")\n}\n' "$name" "$name" >"$ROOT/$TARGET/${name}Screen.swift"
+  [ ! -e "$ROOT/$folder" ] || die "$folder exists already."
+  p=$folder
+  while p=$(dirname "$p"); [ "$p" != . ]; do
+    ! grep -qF "\"$p\"" "$ROOT/Package.swift" || die "$p is a module itself, and Swift allows none inside another. Put the files there, or pick a folder beside it."
+  done
+  mkdir -p "$ROOT/$folder"
+  # A feature has a screen. Anything else is logic and doesn't need the UI.
+  local needs='"Core"'
+  case $TARGET in
+    feature/*) needs='"Core", ui'
+      printf 'import MetalCompose\nimport MetalComposeRuntime\n\n@Composable\npublic func %sScreen() {\n    BasicText("%s")\n}\n' "$name" "$name" >"$ROOT/$folder/${name}Screen.swift" ;;
+    *) printf 'import Core\n\npublic enum %s {\n}\n' "$name" >"$ROOT/$folder/$name.swift" ;;
+  esac
   for p in ${ONLY//,/ }; do
     case $p in android|apple|linux|windows) ;; *) die "Platforms are android, apple, linux and windows." ;; esac
-    mkdir -p "$ROOT/$TARGET/$p"; printf '// Only for %s.\n' "$p" >"$ROOT/$TARGET/$p/$name.swift"
+    mkdir -p "$ROOT/$folder/$p"; printf '// Only for %s.\n' "$p" >"$ROOT/$folder/$p/Platform.swift"
   done
-  awk -v m="$marker" -v l="        module(\"$name\", \"$TARGET\", [\"Core\", ui])," 'index($0,m){print l} {print}' "$ROOT/Package.swift" >"$ROOT/Package.swift.new"
+  awk -v m="$marker" -v l="        module(\"$name\", \"$folder\", [${needs//\"/\\\"}])," 'index($0,m){print l} {print}' "$ROOT/Package.swift" >"$ROOT/Package.swift.new"
   mv "$ROOT/Package.swift.new" "$ROOT/Package.swift"
-  say "Made $TARGET, the module $name"; echo "  To use it, add \"$name\" to SharedApp's list in Package.swift and write: import $name"
+  say "Made $folder, the module $name"; echo "  To use it, add \"$name\" to SharedApp's list in Package.swift and write: import $name"
 }
 ios() {
   [ "$(uname -s)" = Darwin ] || die "iPhone and Mac apps are built on a Mac."
   app_root || die "This is not an app: no compose.properties here or above."
-  local project; project=$(ls -d "$ROOT"/ios/*.xcodeproj 2>/dev/null | head -1); [ -n "$project" ] || die "There is no Xcode project in $ROOT/ios"
+  local project; project=$(ls -d "$ROOT"/platform/ios/*.xcodeproj "$ROOT"/ios/*.xcodeproj 2>/dev/null | head -1) || true; [ -n "$project" ] || die "There is no Xcode project in $ROOT/platform/ios"
   open "$project"
 }
 # `swift multiplatform` runs swift-multiplatform when that is on the PATH.

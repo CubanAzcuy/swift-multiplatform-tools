@@ -3,7 +3,7 @@ plugins { id("com.android.application") }
 android {
     namespace = "__ID__"
     compileSdk = 37
-    sourceSets { getByName("main") { assets.srcDir("../../assets") } }        // shared with the other platforms
+    sourceSets { getByName("main") { assets.srcDir("../../../assets") } }        // shared with the other platforms
     defaultConfig {
         applicationId = "__ID__"
         minSdk = 29

@@ -2,7 +2,8 @@
 import Foundation
 import PackageDescription
 
-// A Swift Multiplatform app. Every module is a folder; what only one platform needs is in the module's folder android, apple or linux.
+// A Swift Multiplatform app. source/ is the app: every module is a folder, and what only one platform needs is in the module's folder
+// android, apple or linux. platform/ has each platform's own project and start.
 let platform = Context.environment["COMPOSE_PLATFORM"] ?? {
     #if os(Linux)
     "linux"
@@ -22,13 +23,14 @@ let ui = Target.Dependency.product(name: "MetalCompose", package: "MetalCompose"
 let package = Package(
     name: "__PRODUCT__",
     platforms: [.iOS(.v17), .tvOS(.v17), .macOS(.v14)],
-    products: [.library(name: "SharedApp", targets: ["SharedApp"])],        // for the Xcode project in ios/
+    products: [.library(name: "SharedApp", targets: ["SharedApp"])],        // for the Xcode project in platform/ios
     dependencies: [.package(name: "MetalCompose", path: library)],
     targets: [
-        module("Core", "core"),
-        module("FeatureHome", "feature/home", ["Core", ui]),
+        module("Core", "source/core"),
+        module("AppData", "source/data", ["Core"]),        // not "Data": Foundation has a type of that name
+        module("FeatureHome", "source/feature/home", ["Core", "AppData", ui]),
         // swift-multiplatform module: new ones come above this line
-        module("SharedApp", "app/shared", ["Core", "FeatureHome", ui]),
+        module("SharedApp", "source/app", ["Core", "AppData", "FeatureHome", ui]),
         .testTarget(name: "CoreTests", dependencies: ["Core"], path: "tests/core"),
     ],
     swiftLanguageModes: [.v5]
@@ -38,11 +40,11 @@ let package = Package(
 switch platform {
 case "android":
     package.products = [.library(name: "__PRODUCT__", type: .dynamic, targets: ["AndroidApp"])]
-    package.targets.append(.target(name: "AndroidApp", dependencies: ["SharedApp", ui], path: "app/android",
+    package.targets.append(.target(name: "AndroidApp", dependencies: ["SharedApp", ui], path: "platform/android/swift",
         // Only what Android calls stays visible, so the linker can drop everything unused.
         linkerSettings: [.unsafeFlags(["-Xlinker", "--gc-sections", "-Xlinker", "--version-script=\(library)/Platforms/Android/exports.map"], .when(platforms: [.android]))]))
 case "linux":
     package.products = [.executable(name: "__PRODUCT__-linux", targets: ["LinuxApp"])]
-    package.targets.append(.executableTarget(name: "LinuxApp", dependencies: ["SharedApp", ui], path: "app/linux"))
+    package.targets.append(.executableTarget(name: "LinuxApp", dependencies: ["SharedApp", ui], path: "platform/linux"))
 default: break
 }
