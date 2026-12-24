@@ -287,7 +287,7 @@ T
     printf '  %s\n' "libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 libxkbcommon.so.0 (Wayland)" \
       "libdecor-0.so.0 (window frames where the desktop draws none, GNOME)" \
       "libX11.so.6 libXext.so.6 libXrandr.so.2 libXcursor.so.1 libXi.so.6 libXfixes.so.3 (X11 only)" \
-      "libEGL.so.1 libGLESv2.so.2 (without them the processor draws)" "libdbus-1.so.3 and dbus-send (desktop settings, input methods)"; } >"$d/REQUIRES.txt"
+      "libdbus-1.so.3 and dbus-send (desktop settings, input methods)"; } >"$d/REQUIRES.txt"
   tar -C "$OUT" -czf "$d.tar.gz" "$folder"
   say "Packaged $d.tar.gz ($(mb "$(wc -c <"$d.tar.gz")"); $(du -sm "$d" | cut -f1) MB unpacked)"
 }
