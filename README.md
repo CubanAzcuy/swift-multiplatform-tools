@@ -58,7 +58,7 @@ rest is under Terminal > Run Task.
 | [swift-multiplatform-navigation](https://github.com/CubanAzcuy/swift-multiplatform-navigation) | Pages and going back |
 | [swift-multiplatform-http](https://github.com/CubanAzcuy/swift-multiplatform-http) | HTTP |
 | [swift-multiplatform-storage](https://github.com/CubanAzcuy/swift-multiplatform-storage) | Settings, secrets, encrypted files |
-| [swift-multiplatform-database](https://github.com/CubanAzcuy/swift-multiplatform-database) | SQLite, written as SQL |
+| [grdb-sq](https://github.com/CubanAzcuy/grdb-sq) | SQLite, written as SQL |
 | [swift-multiplatform-platform](https://github.com/CubanAzcuy/swift-multiplatform-platform) | Permissions, camera, pickers, sharing |
 | [swift-multiplatform-player](https://github.com/CubanAzcuy/swift-multiplatform-player), [-video](https://github.com/CubanAzcuy/swift-multiplatform-video) | Video |
 | [tile](https://github.com/CubanAzcuy/tile) | Images from the network |
