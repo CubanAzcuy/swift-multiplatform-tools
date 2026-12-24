@@ -152,6 +152,69 @@ macros() {
   [ -n "$made" ] || die "The plugin was not where it should be, in $dir"
   cp "$made" "$MACROS.new"; mv "$MACROS.new" "$MACROS"; echo "$stamp" >"$MACROS.version"; rm -rf "$dir"
 }
+# --- ICU's data. Foundation brings 34 MB of it, every locale there is, in one object that holds one symbol (icudt76_dat).
+# An object of ours with the languages the app keeps takes its place: --wrap sends ICU's reference to ours, wherever on
+# the link line either of them is, and --gc-sections drops the one nobody refers to any more. In an app without
+# Foundation nothing refers to ours either, so it is dropped and the app is as before.
+# It is the app's choice: with "languages=en,de" in compose.properties those languages are kept (English always), and
+# others format as English. Without the line, or with languages=all, all of the data goes in.
+icu_languages() {
+  local set; set=$(property languages | tr ', ' '\n\n')
+  if [ -z "$set" ] || echo "$set" | grep -qx all; then echo all; return; fi
+  set=$(printf 'en\n%s\n' "$set" | sed 's/[_-].*//' | grep . | sort -u)
+  # Chinese text rules lean on Cantonese's.
+  ! echo "$set" | grep -qx zh || set=$(printf '%s\nyue\n' "$set" | sort -u)
+  echo $set
+}
+icu_tool() {
+  command -v icupkg 2>/dev/null || ls /opt/homebrew/opt/icu4c*/sbin/icupkg /usr/local/opt/icu4c*/sbin/icupkg /usr/sbin/icupkg 2>/dev/null | head -1
+}
+# Adds to package_flags the object with the smaller data, made once per ICU version, processor and list of languages.
+icu_data() {
+  local languages archive symbol name key dir tool full shipped
+  languages=$(icu_languages); [ "$languages" != all ] || return 0
+  archive=$(find -L ~/Library/org.swift.swiftpm/swift-sdks ~/.swiftpm/swift-sdks -path "*$SWIFT_SDK*swift_static-$TRIPLE/*" -name lib_FoundationICU.a 2>/dev/null | head -1 || true)
+  [ -n "$archive" ] || return 0
+  symbol=$("$TOOLS/bin/llvm-nm" --defined-only "$archive" 2>/dev/null | awk '$3 ~ /^icudt[0-9]+_dat$/ {name = $3} END {print name}')
+  [ -n "$symbol" ] || { say "ICU's data is not where it was in this Swift SDK, so all of it goes in."; return 0; }
+  name=${symbol%_dat}l
+  shipped=$HERE/icu/$name-en.dat.gz
+  key=$(echo "wrap $symbol $languages $(cksum "$HERE/icu/remove.awk" "$shipped" 2>/dev/null)" | cksum | tr ' ' -)
+  dir=$CACHE/icu/$ABI-$key
+  if [ ! -f "$dir/icu.o" ]; then
+    mkdir -p "$dir"
+    if [ "$languages" = en ] && [ -f "$shipped" ]; then gzip -dc "$shipped" >"$dir/$name.dat"
+    else
+      tool=$(icu_tool || true)
+      [ -n "$tool" ] || die "Keeping ICU data for \"$languages\" needs icupkg: brew install icu4c (on Linux: apt install icu-devtools). Or set languages=all or languages=en in compose.properties."
+      full=$(mktemp -d "$dir/full.XXXXXX")
+      (cd "$full" && "$TOOLS/bin/llvm-ar" x "$archive" icu_packaged_data.cpp.o &&
+        "$TOOLS/bin/llvm-objcopy" --dump-section ".rodata.$symbol=$name.dat" icu_packaged_data.cpp.o /dev/null &&
+        "$tool" -l "$name.dat" | awk -v keep=" $languages " -f "$HERE/icu/remove.awk" >remove.txt &&
+        "$tool" --ignore-deps -r remove.txt "$name.dat" "../$name.dat" >icupkg.log 2>&1) || die "icupkg could not cut ICU's data down: $full"
+      rm "$full/$name.dat" "$full/icu_packaged_data.cpp.o" "$full/remove.txt" "$full/icupkg.log"; rmdir "$full"
+    fi
+    printf '.section .rodata.composeicu,"a",%%progbits\n.globl %s\n.hidden %s\n.type %s,%%object\n.p2align 4\n%s:\n.incbin "%s"\n.size %s, .-%s\n' \
+      "__wrap_$symbol" "__wrap_$symbol" "__wrap_$symbol" "__wrap_$symbol" "$dir/$name.dat" "__wrap_$symbol" "__wrap_$symbol" >"$dir/data.s"
+    "$TOOLS/bin/clang" --target="$TRIPLE-linux-android$MIN_SDK" -c "$dir/data.s" -o "$dir/new.o"
+    rm "$dir/$name.dat"; mv "$dir/new.o" "$dir/icu.o"
+  fi
+  say "ICU data, if the app has Foundation: $languages (compose.properties)"
+  package_flags+=(-Xlinker "$dir/icu.o" -Xlinker "--wrap=$symbol" -Xlinker --gc-sections)
+}
+# Flags a package the app depends on needs on the whole Android build (a C header a system library module asks for,
+# say): the file Android/compose-android.flags in the package, one argument a line, "#" for comments, {dir} for the
+# file's folder.
+dependency_flags() {
+  local dir file line here; package_flags=()
+  while IFS= read -r dir; do
+    file=$dir/Android/compose-android.flags; [ -f "$file" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      case $line in ""|"#"*) ;; *) here=$dir/Android; package_flags+=("${line//\{dir\}/$here}") ;; esac
+    done <"$file"
+  done < <(swift_ package show-dependencies --format json 2>/dev/null | sed -n 's/^ *"path" *: *"\(.*\)",*$/\1/p' | sed 's#\\/#/#g' | sort -u)
+}
+json_strings() { local a sep=; for a; do a=${a//\\/\\\\}; printf '%s"%s"' "$sep" "${a//\"/\\\"}"; sep=,; done; }
 build() {
   abi; macros; export METALCOMPOSE_MACROS=$MACROS
   local jni=$GRADLE/app/src/main/jniLibs so log=$PACKAGE/.build/compose-android.log
@@ -159,10 +222,19 @@ build() {
   # Exclusivity checks and the regex module are left out: together 1.5 MB, and speed in every property access.
   local flags=(--product "$PRODUCT" -c release --static-swift-stdlib --swift-sdk "$SWIFT_SDK" --triple "$TRIPLE-unknown-linux-android$MIN_SDK"
     -Xswiftc -enforce-exclusivity=unchecked -Xswiftc -disable-implicit-string-processing-module-import
-    -Xswiftc -load-plugin-executable -Xswiftc "$MACROS#MetalComposeMacros"
-    # Only apps with FoundationNetworking take anything from these three; Swift's SDK forgets them. And a missing function
-    # has to stop the build, not the app.
-    -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined)
+    -Xswiftc -load-plugin-executable -Xswiftc "$MACROS#MetalComposeMacros")
+  # Only apps with FoundationNetworking take anything from these three; Swift's SDK forgets them. And a missing function
+  # has to stop the build, not the app. In a toolset, not -Xlinker: that reaches the tools a build plugin runs on this
+  # computer too, whose linker knows none of it.
+  dependency_flags
+  icu_data
+  # What a toolset gives goes to swiftc as it is, so a package's "-Xswiftc" falls away.
+  local toolset=$PACKAGE/.build/compose-android-toolset.json i
+  for i in ${package_flags[@]+"${!package_flags[@]}"}; do [ "${package_flags[$i]}" != -Xswiftc ] || unset "package_flags[$i]"; done
+  json_strings -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined \
+    ${package_flags[@]+"${package_flags[@]}"} >"$toolset.options"
+  printf '{"schemaVersion":"1.0","swiftCompiler":{"extraCLIOptions":[%s]}}\n' "$(cat "$toolset.options")" >"$toolset"
+  rm "$toolset.options"; flags+=(--toolset "$toolset")
   if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
     swift_errors "$log"; die "The Swift build failed. Everything it said: $log"
   fi
@@ -222,6 +294,7 @@ audit() {
   ! grep -q '\$s30FoundationInternationalization' "$names" || found="$found FoundationInternationalization"
   ! grep -qE ' (_ZN[0-9]*icu_|icudt)' "$names" || found="$found ICU"
   if [ -n "$found" ]; then warn "full Foundation is in the library (${found# }). Import FoundationEssentials instead, in the packages used too."
+    [ "$(icu_languages)" != all ] || case $found in *ICU*) echo "  ICU         34 MB of it is every language's data; languages=en,de in compose.properties keeps those only" ;; esac
   else fine "Foundation  only the essentials"; fi
   if [ -z "$quiet" ] || [ $bad = 1 ]; then
     echo "  Biggest parts, with their names still on:"
