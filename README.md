@@ -56,7 +56,6 @@ rest is under Terminal > Run Task.
 | Package | What it is |
 |---|---|
 | [swift-multiplatform-navigation](https://github.com/CubanAzcuy/swift-multiplatform-navigation) | Pages and going back |
-| [swift-multiplatform-molecule](https://github.com/CubanAzcuy/swift-multiplatform-molecule) | Runs a presenter without a screen, for tests |
 | [swift-multiplatform-http](https://github.com/CubanAzcuy/swift-multiplatform-http) | HTTP |
 | [swift-multiplatform-storage](https://github.com/CubanAzcuy/swift-multiplatform-storage) | Settings, secrets, encrypted files |
 | [grdb-sq](https://github.com/CubanAzcuy/grdb-sq) | `.sq` files for GRDB: SQL in, typed Swift out |
