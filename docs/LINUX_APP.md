@@ -52,7 +52,7 @@ perf needs the system's permission: `sudo sysctl kernel.perf_event_paranoid=1`.
 ## In the app
 
 ```swift
-// app/linux/main.swift
+// platform/linux/main.swift
 ComposeLinux.main(title: "My App", icon: "assets/icon.png", state: WindowState(size: CGSize(width: 900, height: 600)),
                   screens: [("app", { App() })])
 ```

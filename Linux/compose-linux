@@ -194,7 +194,8 @@ run() {
 }
 run_tests() {
   skia
-  if [ -d "$PACKAGE/Tests" ]; then
+  local tests=$PACKAGE/Tests; [ -d "$tests" ] || tests=$PACKAGE/tests         # Linux tells them apart
+  if [ -d "$tests" ]; then
     say "Tests"
     local log=$PACKAGE/.build/compose-linux-test.log; mkdir -p "$PACKAGE/.build"
     if ! swift_ test --scratch-path "$PACKAGE/.build/linux-test" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
