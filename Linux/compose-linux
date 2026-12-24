@@ -34,13 +34,13 @@ compose-linux <command>
 T
 }
 
-# The packages of their own that an app may use, beside SwiftMultiplatform's folder: each is told to Package.swift by a variable.
-SIBLINGS="Tile:TILE_PATH SwiftMultiplatformDatabase:COMPOSEDATABASE_PATH"
+# The packages of their own that an app may use, beside the library's folder: each is told to Package.swift by a variable.
+SIBLINGS="tile:TILE_PATH swift-multiplatform-database:SWIFT_MULTIPLATFORM_DATABASE_PATH"
 siblings() {
   local s name var folder
   for s in $SIBLINGS; do
     name=${s%:*} var=${s#*:}
-    folder=${!var:-$LIBRARY/../../$name}
+    folder=${!var:-$LIBRARY/../$name}
     if [ -f "$folder/Package.swift" ]; then
       folder=$(cd "$folder" && pwd); export "$var=$folder" SWIFT_MULTIPLATFORM_PATH=$LIBRARY
     elif grep -qs "$var" "$PACKAGE/Package.swift"; then
