@@ -215,6 +215,8 @@ icu_data() {
   say "ICU data, if the app has Foundation: $languages (compose.properties)"
   package_flags+=(-Xlinker "$dir/icu.o" -Xlinker "--wrap=$symbol" -Xlinker --gc-sections)
 }
+# The packages with a folder Android, spelled so: a Mac's disk would take an app's own Gradle folder, android, for it.
+packages_with_android() { local dir; packages | while IFS= read -r dir; do ! ls "$dir" | grep -qx Android || printf '%s\n' "$dir"; done; }
 # Flags a package the app depends on needs on the whole Android build (a C header a system library module asks for,
 # say): the file Android/compose-android.flags in the package, one argument a line, "#" for comments, {dir} for the
 # file's folder.
@@ -225,11 +227,11 @@ dependency_flags() {
     while IFS= read -r line || [ -n "$line" ]; do
       case $line in ""|"#"*) ;; *) here=$dir/Android; package_flags+=("${line//\{dir\}/$here}") ;; esac
     done <"$file"
-  done < <(packages)
+  done < <(packages_with_android)
 }
 # The Kotlin a package brings is a Gradle library in its folder Android. settings.gradle.kts reads this list, so an app has only what it uses.
 gradle_modules() {
-  local dir; packages | while IFS= read -r dir; do
+  local dir; packages_with_android | while IFS= read -r dir; do
     [ ! -f "$dir/Android/build.gradle.kts" ] || printf '%s\t%s\n' "$(basename "$dir")" "$dir/Android"
   done >"$PACKAGE/.build/android-modules.txt"
 }
