@@ -84,6 +84,7 @@ As Compose for desktop does it:
 - What `rememberSaveable` has is written to `~/.local/state/<app>/saved-state` when the window loses the focus or closes,
   and comes back at the next start.
 - The window's frame is the desktop's. Dark or light follows the desktop.
+- `LinuxDesktop.shared` says which desktop it is and its accent colour, contrast, text scale, font and button side.
 - `WindowState` places the window: `placement` (floating, maximised, full screen), `isMinimized`, `size` in dp.
 
 `COMPOSE_SOFTWARE=1` draws without the GPU, `COMPOSE_FRAME_LOG=1` prints each frame's times, `COMPOSE_WINDOW_SHOT=<png>`
@@ -92,6 +93,6 @@ writes each frame into a picture, `COMPOSE_QUIT_AFTER=<frames>` closes the windo
 ## What doesn't exist yet
 
 - A screen reader, drag and drop, the primary selection, file dialogs, notifications.
-- The desktop's accent colour, fonts and text scale; themes for GNOME, KDE Plasma, COSMIC and Cinnamon.
+- Themes for GNOME, KDE Plasma, COSMIC and Cinnamon; the desktop's accent and font are read but nothing draws with them yet.
 - Desktop files and icons, Flatpak or AppImage.
 - x86_64: Skia's checksum is only there for arm64.
