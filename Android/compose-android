@@ -220,18 +220,24 @@ build() {
   local jni=$GRADLE/app/src/main/jniLibs so log=$PACKAGE/.build/compose-android.log
   mkdir -p "$PACKAGE/.build" "$jni/$ABI"; say "Swift ($ABI)"
   # Exclusivity checks and the regex module are left out: together 1.5 MB, and speed in every property access.
-  local flags=(--product "$PRODUCT" -c release --static-swift-stdlib --swift-sdk "$SWIFT_SDK" --triple "$TRIPLE-unknown-linux-android$MIN_SDK"
+  local flags=(--product "$PRODUCT" -c release --swift-sdk "$SWIFT_SDK" --triple "$TRIPLE-unknown-linux-android$MIN_SDK"
     -Xswiftc -enforce-exclusivity=unchecked -Xswiftc -disable-implicit-string-processing-module-import
     -Xswiftc -load-plugin-executable -Xswiftc "$MACROS#MetalComposeMacros")
   # Only apps with FoundationNetworking take anything from these three; Swift's SDK forgets them. And a missing function
   # has to stop the build, not the app. In a toolset, not -Xlinker: that reaches the tools a build plugin runs on this
   # computer too, whose linker knows none of it.
+  # Swift's own libraries go into the app's the same way: --static-swift-stdlib would also reach the macros of the app's
+  # packages, which run on this computer and don't link with it.
+  local static
+  static=$(ls -d "$HOME/Library/org.swift.swiftpm/swift-sdks/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" \
+    "$HOME/.swiftpm/swift-sdks/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" 2>/dev/null | head -1 || true)
+  [ -n "$static" ] || die "Swift's static libraries for $ABI are not in the Swift SDK $SWIFT_SDK."
   dependency_flags
   icu_data
   # What a toolset gives goes to swiftc as it is, so a package's "-Xswiftc" falls away.
   local toolset=$PACKAGE/.build/compose-android-toolset.json i
   for i in ${package_flags[@]+"${!package_flags[@]}"}; do [ "${package_flags[$i]}" != -Xswiftc ] || unset "package_flags[$i]"; done
-  json_strings -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined \
+  json_strings -static-stdlib -resource-dir "$static" -Xlinker --as-needed -Xlinker -lssl -Xlinker -lcrypto -Xlinker -lz -Xlinker --no-undefined \
     ${package_flags[@]+"${package_flags[@]}"} >"$toolset.options"
   printf '{"schemaVersion":"1.0","swiftCompiler":{"extraCLIOptions":[%s]}}\n' "$(cat "$toolset.options")" >"$toolset"
   rm "$toolset.options"; flags+=(--toolset "$toolset")
