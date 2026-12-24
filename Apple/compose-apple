@@ -41,7 +41,10 @@ run() {
     # The window of the simulators: DeviceHub since Xcode 27, before that Simulator.
     open "$(xcode-select -p)/../Applications/DeviceHub.app" 2>/dev/null || open -a Simulator 2>/dev/null || true
     xcrun simctl install "$DEVICE" "$APP"
-    SIMCTL_CHILD_NSUnbufferedIO=YES xcrun simctl launch --terminate-running-process --stdout="$LOG" --stderr="$LOG" "$DEVICE" "$id" >/dev/null
+    # As if in a terminal, so that what the app prints is there at once. It stays connected as long as the app runs.
+    nohup xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" "$id" </dev/null >>"$LOG" 2>&1 &
+    local connection=$!; sleep 1
+    kill -0 $connection 2>/dev/null || die "The app stopped at once. What it said: $LOG"
   fi
   say "Running."
 }
