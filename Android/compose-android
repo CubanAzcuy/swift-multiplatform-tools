@@ -158,8 +158,9 @@ macros() {
   cp "$made" "$MACROS.new"; mv "$MACROS.new" "$MACROS"; echo "$stamp" >"$MACROS.version"; rm -rf "$dir"
 }
 # --- ICU's data. Foundation brings 34 MB of it, every locale there is, in one object that holds one symbol (icudt76_dat).
-# A library of ours that defines the same symbol and comes first is taken instead, with only the languages the app keeps.
-# The linker takes it only when something asks for the symbol, so an app without Foundation is not changed at all.
+# An object of ours with the languages the app keeps takes its place: --wrap sends ICU's reference to ours, wherever on
+# the link line either of them is, and --gc-sections drops the one nobody refers to any more. In an app without
+# Foundation nothing refers to ours either, so it is dropped and the app is as before.
 # It is the app's choice: with "languages=en,de" in compose.properties those languages are kept (English always), and
 # others format as English. Without the line, or with languages=all, all of the data goes in.
 icu_languages() {
@@ -173,7 +174,7 @@ icu_languages() {
 icu_tool() {
   command -v icupkg 2>/dev/null || ls /opt/homebrew/opt/icu4c*/sbin/icupkg /usr/local/opt/icu4c*/sbin/icupkg /usr/sbin/icupkg 2>/dev/null | head -1
 }
-# Adds to package_flags the library with the smaller data, made once per ICU version, processor and list of languages.
+# Adds to package_flags the object with the smaller data, made once per ICU version, processor and list of languages.
 icu_data() {
   local languages archive symbol name key dir tool full shipped
   languages=$(icu_languages); [ "$languages" != all ] || return 0
@@ -183,9 +184,9 @@ icu_data() {
   [ -n "$symbol" ] || { say "ICU's data is not where it was in this Swift SDK, so all of it goes in."; return 0; }
   name=${symbol%_dat}l
   shipped=$HERE/icu/$name-en.dat.gz
-  key=$(echo "$symbol $languages $(cksum "$HERE/icu/remove.awk" "$shipped" 2>/dev/null)" | cksum | tr ' ' -)
+  key=$(echo "wrap $symbol $languages $(cksum "$HERE/icu/remove.awk" "$shipped" 2>/dev/null)" | cksum | tr ' ' -)
   dir=$CACHE/icu/$ABI-$key
-  if [ ! -f "$dir/libcomposeicu.a" ]; then
+  if [ ! -f "$dir/icu.o" ]; then
     mkdir -p "$dir"
     if [ "$languages" = en ] && [ -f "$shipped" ]; then gzip -dc "$shipped" >"$dir/$name.dat"
     else
@@ -198,14 +199,13 @@ icu_data() {
         "$tool" --ignore-deps -r remove.txt "$name.dat" "../$name.dat" >icupkg.log 2>&1) || die "icupkg could not cut ICU's data down: $full"
       rm "$full/$name.dat" "$full/icu_packaged_data.cpp.o" "$full/remove.txt" "$full/icupkg.log"; rmdir "$full"
     fi
-    printf '.section .rodata.%s,"a",%%progbits\n.globl %s\n.type %s,%%object\n.p2align 4\n%s:\n.incbin "%s"\n.size %s, .-%s\n' \
-      "$symbol" "$symbol" "$symbol" "$symbol" "$dir/$name.dat" "$symbol" "$symbol" >"$dir/data.s"
-    "$TOOLS/bin/clang" --target="$TRIPLE-linux-android$MIN_SDK" -c "$dir/data.s" -o "$dir/data.o"
-    "$TOOLS/bin/llvm-ar" rcs "$dir/new.a" "$dir/data.o"; rm "$dir/data.o" "$dir/$name.dat"
-    mv "$dir/new.a" "$dir/libcomposeicu.a"
+    printf '.section .rodata.composeicu,"a",%%progbits\n.globl %s\n.hidden %s\n.type %s,%%object\n.p2align 4\n%s:\n.incbin "%s"\n.size %s, .-%s\n' \
+      "__wrap_$symbol" "__wrap_$symbol" "__wrap_$symbol" "__wrap_$symbol" "$dir/$name.dat" "__wrap_$symbol" "__wrap_$symbol" >"$dir/data.s"
+    "$TOOLS/bin/clang" --target="$TRIPLE-linux-android$MIN_SDK" -c "$dir/data.s" -o "$dir/new.o"
+    rm "$dir/$name.dat"; mv "$dir/new.o" "$dir/icu.o"
   fi
   say "ICU data, if the app has Foundation: $languages (compose.properties)"
-  package_flags+=(-Xlinker "$dir/libcomposeicu.a")
+  package_flags+=(-Xlinker "$dir/icu.o" -Xlinker "--wrap=$symbol" -Xlinker --gc-sections)
 }
 # Flags a package the app depends on needs on the whole Android build (a C header a system library module asks for,
 # say): the file Android/compose-android.flags in the package, one argument a line, "#" for comments, {dir} for the
