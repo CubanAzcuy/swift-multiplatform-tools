@@ -17,14 +17,14 @@ func module(_ name: String, _ path: String, _ dependencies: [Target.Dependency] 
                    exclude: others.filter { FileManager.default.fileExists(atPath: "\(Context.packageDirectory)/\(path)/\($0)") })
 }
 
-let library = Context.environment["METALCOMPOSE_DIR"] ?? "__LIBRARY__"
-let ui = Target.Dependency.product(name: "MetalCompose", package: "MetalCompose")
+let library = Context.environment["SWIFT_MULTIPLATFORM_DIR"] ?? "__LIBRARY__"
+let ui = Target.Dependency.product(name: "SwiftMultiplatform", package: "SwiftMultiplatform")
 
 let package = Package(
     name: "__PRODUCT__",
     platforms: [.iOS(.v17), .tvOS(.v17), .macOS(.v14)],
     products: [.library(name: "SharedApp", targets: ["SharedApp"])],        // for the Xcode project in platform/ios
-    dependencies: [.package(name: "MetalCompose", path: library)],
+    dependencies: [.package(name: "SwiftMultiplatform", path: library)],
     targets: [
         module("Core", "source/core"),
         module("AppData", "source/data", ["Core"]),        // not "Data": Foundation has a type of that name

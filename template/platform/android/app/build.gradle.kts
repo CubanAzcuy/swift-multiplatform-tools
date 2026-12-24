@@ -19,4 +19,4 @@ android {
         }
     }
 }
-dependencies { implementation(project(":metalcompose")) }
+dependencies { implementation(project(":swiftmultiplatform")) }

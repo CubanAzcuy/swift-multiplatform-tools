@@ -1,5 +1,5 @@
 #!/bin/bash
-# compose-linux: builds, tests, runs and packages a MetalCompose app for Linux, on this computer or on another one over
+# compose-linux: builds, tests, runs and packages a SwiftMultiplatform app for Linux, on this computer or on another one over
 # ssh. `compose-linux help` lists the commands.
 set -euo pipefail
 SELF=${BASH_SOURCE[0]}; while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case $L in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
@@ -34,15 +34,15 @@ compose-linux <command>
 T
 }
 
-# The packages of their own that an app may use, beside MetalCompose's folder: each is told to Package.swift by a variable.
-SIBLINGS="Tile:TILE_PATH ComposeDatabase:COMPOSEDATABASE_PATH"
+# The packages of their own that an app may use, beside SwiftMultiplatform's folder: each is told to Package.swift by a variable.
+SIBLINGS="Tile:TILE_PATH SwiftMultiplatformDatabase:COMPOSEDATABASE_PATH"
 siblings() {
   local s name var folder
   for s in $SIBLINGS; do
     name=${s%:*} var=${s#*:}
     folder=${!var:-$LIBRARY/../../$name}
     if [ -f "$folder/Package.swift" ]; then
-      folder=$(cd "$folder" && pwd); export "$var=$folder" METALCOMPOSE_PATH=$LIBRARY
+      folder=$(cd "$folder" && pwd); export "$var=$folder" SWIFT_MULTIPLATFORM_PATH=$LIBRARY
     elif grep -qs "$var" "$PACKAGE/Package.swift"; then
       echo "MISSING PACKAGE: $name is not at $folder. The app's pages that need it can't work. Put it there or set $var." >&2
     fi
@@ -111,7 +111,7 @@ remote() {
       rsync -az --delete "${skip[@]}" -e "$rsh" "$ROOT/" "$DEVICE:$app/"
     fi
   fi
-  local command; command="cd ${app:-$lib} && METALCOMPOSE_DIR=$lib$beside SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
+  local command; command="cd ${app:-$lib} && SWIFT_MULTIPLATFORM_DIR=$lib$beside SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
   local status=0
   if [ "$COMMAND" = debug ]; then
     [ ! -t 0 ] || ssh+=(-t)

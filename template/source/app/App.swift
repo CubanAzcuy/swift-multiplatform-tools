@@ -1,7 +1,7 @@
 import AppData
 import FeatureHome
-import MetalCompose
-import MetalComposeRuntime
+import SwiftMultiplatform
+import SwiftMultiplatformRuntime
 
 /// The whole app, the same on every platform: it puts the features together.
 @Composable

@@ -1,4 +1,4 @@
-import MetalCompose
+import SwiftMultiplatform
 import SharedApp
 import UIKit
 

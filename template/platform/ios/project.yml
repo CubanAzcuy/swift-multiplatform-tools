@@ -24,7 +24,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: __ID__
         INFOPLIST_KEY_CFBundleDisplayName: "__NAME__"
         GENERATE_INFOPLIST_FILE: YES
-        # What the app says when it asks (ComposePlatformBridge). Say why in your own words, and delete what you never ask for:
+        # What the app says when it asks (SwiftMultiplatformPlatformBridge). Say why in your own words, and delete what you never ask for:
         # the App Store wants a text for everything the code can ask.
         INFOPLIST_KEY_NSCameraUsageDescription: "__NAME__ uses the camera to take pictures and films you ask for."
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "__NAME__ uses the microphone to record sound you ask for."

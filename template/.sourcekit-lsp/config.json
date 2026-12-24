@@ -3,6 +3,6 @@
     "swiftSDK": "__SDK__",
     "triple": "aarch64-unknown-linux-android29",
     "scratchPath": ".build/editor",
-    "swiftCompilerFlags": ["-load-plugin-executable", "__MACROS__#MetalComposeMacros"]
+    "swiftCompilerFlags": ["-load-plugin-executable", "__MACROS__#SwiftMultiplatformMacros"]
   }
 }

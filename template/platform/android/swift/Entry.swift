@@ -1,4 +1,4 @@
-import MetalCompose
+import SwiftMultiplatform
 import SharedApp
 
 /// Android calls this when the app starts.

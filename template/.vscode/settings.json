@@ -1,4 +1,4 @@
 {
   // The editor uses the same ready-made @Composable plugin as the build. COMPOSE_PLATFORM: whose files it understands, android or linux.
-  "swift.swiftEnvironmentVariables": { "METALCOMPOSE_MACROS": "__MACROS__", "COMPOSE_PLATFORM": "android" }
+  "swift.swiftEnvironmentVariables": { "SWIFT_MULTIPLATFORM_MACROS": "__MACROS__", "COMPOSE_PLATFORM": "android" }
 }

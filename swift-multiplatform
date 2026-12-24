@@ -45,7 +45,7 @@ module() {
   local needs='"Core"'
   case $TARGET in
     feature/*) needs='"Core", ui'
-      printf 'import MetalCompose\nimport MetalComposeRuntime\n\n@Composable\npublic func %sScreen() {\n    BasicText("%s")\n}\n' "$name" "$name" >"$ROOT/$folder/${name}Screen.swift" ;;
+      printf 'import SwiftMultiplatform\nimport SwiftMultiplatformRuntime\n\n@Composable\npublic func %sScreen() {\n    BasicText("%s")\n}\n' "$name" "$name" >"$ROOT/$folder/${name}Screen.swift" ;;
     *) printf 'import Core\n\npublic enum %s {\n}\n' "$name" >"$ROOT/$folder/$name.swift" ;;
   esac
   for p in ${ONLY//,/ }; do

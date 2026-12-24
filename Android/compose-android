@@ -1,5 +1,5 @@
 #!/bin/bash
-# compose-android: builds and runs a MetalCompose app on Android. `compose-android help` lists the commands.
+# compose-android: builds and runs a SwiftMultiplatform app on Android. `compose-android help` lists the commands.
 set -euo pipefail
 SELF=${BASH_SOURCE[0]}; while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case $L in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
 HERE=$(cd "$(dirname "$SELF")" && pwd)
@@ -117,7 +117,7 @@ editor() {
   mkdir -p "$CACHE"; rm -rf "$CACHE/editor.vsix" "$CACHE/vscode"; cp -R "$HERE/vscode" "$CACHE/vscode"
   printf '{ "tool": "%s" }\n' "$PLATFORMS/swift-multiplatform" >"$CACHE/vscode/extension/tool.json"; (cd "$CACHE/vscode" && zip -qr "$CACHE/editor.vsix" .)
   # Its name before it was Swift Multiplatform: both together would show every button twice.
-  ! "$code" --list-extensions 2>/dev/null | grep -qx metalcompose.compose-android || "$code" --uninstall-extension metalcompose.compose-android >/dev/null 2>&1 || true
+  ! "$code" --list-extensions 2>/dev/null | grep -qx swiftmultiplatform.compose-android || "$code" --uninstall-extension swiftmultiplatform.compose-android >/dev/null 2>&1 || true
   "$code" --install-extension "$CACHE/editor.vsix" --force >/dev/null 2>&1 || die "VS Code did not take the extension: $CACHE/editor.vsix"
   ! app_root || editor_settings "$ROOT"
   say "Added. In a window that is already open: Cmd-Shift-P > Reload Window."
@@ -142,13 +142,13 @@ abi() {   # the phone's processor, or the usual one
 }
 # The @Composable compiler plugin, built once per computer (and again when it or Swift changes): it takes minutes.
 macros() {
-  local source=$HERE/../../Sources/MetalComposeMacros stamp
-  stamp="$SWIFT_VERSION $(cat "$source"/*.swift | cksum)"; MACROS=$CACHE/MetalComposeMacros
+  local source=$HERE/../../Sources/SwiftMultiplatformMacros stamp
+  stamp="$SWIFT_VERSION $(cat "$source"/*.swift | cksum)"; MACROS=$CACHE/SwiftMultiplatformMacros
   [ -x "$MACROS" ] && [ "$(cat "$MACROS.version" 2>/dev/null)" = "$stamp" ] && return
   mkdir -p "$CACHE"; say "Building the @Composable plugin. Only the first time; a few minutes."
   local dir=$CACHE/plugin-build
-  (PACKAGE=$HERE/../..; unset METALCOMPOSE_MACROS; swift_ build --target MetalComposeRuntime -c debug --scratch-path "$dir") >"$CACHE/plugin.log" 2>&1 || { grep error "$CACHE/plugin.log" | head -5; die "That failed. Everything it said: $CACHE/plugin.log"; }
-  local made; made=$(find "$dir" \( -name MetalComposeMacros -o -name MetalComposeMacros-tool \) -type f -perm -u+x ! -path '*.dSYM*' | head -1)
+  (PACKAGE=$HERE/../..; unset SWIFT_MULTIPLATFORM_MACROS; swift_ build --target SwiftMultiplatformRuntime -c debug --scratch-path "$dir") >"$CACHE/plugin.log" 2>&1 || { grep error "$CACHE/plugin.log" | head -5; die "That failed. Everything it said: $CACHE/plugin.log"; }
+  local made; made=$(find "$dir" \( -name SwiftMultiplatformMacros -o -name SwiftMultiplatformMacros-tool \) -type f -perm -u+x ! -path '*.dSYM*' | head -1)
   [ -n "$made" ] || die "The plugin was not where it should be, in $dir"
   cp "$made" "$MACROS.new"; mv "$MACROS.new" "$MACROS"; echo "$stamp" >"$MACROS.version"; rm -rf "$dir"
 }
@@ -216,13 +216,13 @@ dependency_flags() {
 }
 json_strings() { local a sep=; for a; do a=${a//\\/\\\\}; printf '%s"%s"' "$sep" "${a//\"/\\\"}"; sep=,; done; }
 build() {
-  abi; macros; export METALCOMPOSE_MACROS=$MACROS
+  abi; macros; export SWIFT_MULTIPLATFORM_MACROS=$MACROS
   local jni=$GRADLE/app/src/main/jniLibs so log=$PACKAGE/.build/compose-android.log
   mkdir -p "$PACKAGE/.build" "$jni/$ABI"; say "Swift ($ABI)"
   # Exclusivity checks and the regex module are left out: together 1.5 MB, and speed in every property access.
   local flags=(--product "$PRODUCT" -c release --swift-sdk "$SWIFT_SDK" --triple "$TRIPLE-unknown-linux-android$MIN_SDK"
     -Xswiftc -enforce-exclusivity=unchecked -Xswiftc -disable-implicit-string-processing-module-import
-    -Xswiftc -load-plugin-executable -Xswiftc "$MACROS#MetalComposeMacros")
+    -Xswiftc -load-plugin-executable -Xswiftc "$MACROS#SwiftMultiplatformMacros")
   # Only apps with FoundationNetworking take anything from these three; Swift's SDK forgets them. And a missing function
   # has to stop the build, not the app. In a toolset, not -Xlinker: that reaches the tools a build plugin runs on this
   # computer too, whose linker knows none of it.
@@ -244,10 +244,10 @@ build() {
   if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
     swift_errors "$log"; die "The Swift build failed. Everything it said: $log"
   fi
-  sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E '^/.*: warning:' | grep -v "/Sources/MetalCompose" | sort -u | head -20 || true
+  sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E '^/.*: warning:' | grep -v "/Sources/SwiftMultiplatform" | sort -u | head -20 || true
   so=$(swift_ build "${flags[@]}" --show-bin-path 2>/dev/null | tail -1)/lib$PRODUCT.so
   [ -f "$so" ] || die "The Swift build made no lib$PRODUCT.so. Is \"$PRODUCT\" a dynamic library product in Package.swift?"
-  "$TOOLS/bin/llvm-nm" -D --defined-only "$so" | grep -q Java_dev_metalcompose || die "Android could not call into lib$PRODUCT.so: nothing in it is public."
+  "$TOOLS/bin/llvm-nm" -D --defined-only "$so" | grep -q Java_dev_swiftmultiplatform || die "Android could not call into lib$PRODUCT.so: nothing in it is public."
   mkdir -p "$PACKAGE/.build/symbols/$ABI"; cp "$so" "$PACKAGE/.build/symbols/$ABI/libComposeApp.so"
   find "$jni" -name '*.so' -delete
   "$TOOLS/bin/llvm-strip" --strip-all -o "$jni/$ABI/libComposeApp.so" "$so"

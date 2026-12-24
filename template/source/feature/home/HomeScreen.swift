@@ -1,7 +1,7 @@
 import AppData
 import Core
-import MetalCompose
-import MetalComposeRuntime
+import SwiftMultiplatform
+import SwiftMultiplatformRuntime
 
 @Composable
 public func HomeScreen(greetings: GreetingRepository) {
