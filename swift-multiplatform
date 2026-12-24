@@ -13,7 +13,10 @@ swift-multiplatform <command>
   check               what this computer needs for each platform, and how to get it
   editor              adds Swift Multiplatform to VS Code: new projects, the phone picker, Run and Debug
   test                runs this app's tests on this computer, without a phone
-  rex [platform]      opens this app in Rex: files, code, build, tests and the app's log on one screen
+  device [name]       picks where the app runs: an Android phone, an iPhone or iPad simulator, this Mac or a Linux computer
+  run                 builds the app and starts it there
+  logs                shows what it prints there, also after it starts again; Ctrl-C ends it
+  rex                 opens this app in Rex: files, code, build, tests and the app's log on one screen
   link                makes the command work in every folder: `swift multiplatform new MyApp`
 
   android <command>   run, build, test, debug, profile, logs, device …        (swift-multiplatform android help)
@@ -64,6 +67,56 @@ ios() {
   local project; project=$(ls -d "$ROOT"/platform/ios/*.xcodeproj "$ROOT"/ios/*.xcodeproj 2>/dev/null | head -1) || true; [ -n "$project" ] || die "There is no Xcode project in $ROOT/platform/ios"
   open "$project"
 }
+# --- where the app runs: one pick for all platforms, kept as "<platform> <id>"
+PICKED=$CACHES/swift-multiplatform/device
+# One a line: platform, id, name.
+all_devices() {
+  "$PLATFORMS/Android/compose-android" devices 2>/dev/null | awk -F'\t' '{printf "android\t%s\t%s, Android\n",$1,$2}' || true
+  [ "$(uname -s)" != Darwin ] || "$PLATFORMS/Apple/compose-apple" devices | awk '{print "apple\t" $0}'
+  # Hosts for git are no computers to build on.
+  "$PLATFORMS/Linux/compose-linux" devices 2>/dev/null | awk -F'\t' '$1!="" && $1!~/(^|\.)(github|gitlab|bitbucket)\./{printf "linux\t%s\t%s, Linux\n",$1,($1=="local"?"This computer":$1)}' || true
+}
+device() {
+  local all n=0 answer line platform id name; all=$(all_devices); [ -n "$all" ] || die "Nothing to run on was found. $(basename "$0") check says what is missing."
+  if [ -n "$TARGET" ]; then
+    line=$(printf '%s\n' "$all" | awk -F'\t' -v t="$TARGET" 'BEGIN{t=tolower(t)} tolower($2)==t || index(tolower($3),t)')
+    [ -n "$line" ] || die "Nothing is called $TARGET. $(basename "$0") device lists them."
+    [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] || die "Several fit $TARGET:
+$(printf '%s\n' "$line" | cut -f3)"
+  else
+    say "Where should the app run?"; while IFS=$'\t' read -r platform id name; do n=$((n+1)); printf '  %2s  %s\n' $n "$name"; done <<<"$all"
+    printf 'Number: '; read -r answer || true; [[ $answer =~ ^[0-9]+$ ]] && line=$(printf '%s\n' "$all" | sed -n "${answer}p") && [ -n "$line" ] || die "There is no number ${answer:-without an answer}."
+  fi
+  IFS=$'\t' read -r platform id name <<<"$line"
+  # Each platform's own commands use it too.
+  case $platform in
+    android) "$PLATFORMS/Android/compose-android" device "$id" >/dev/null ;;
+    linux) local config=(); [ -z "${COMPOSE_SSH_CONFIG:-}" ] || config=(--ssh-config "$COMPOSE_SSH_CONFIG"); "$PLATFORMS/Linux/compose-linux" device "$id" ${config[@]+"${config[@]}"} >/dev/null ;;
+  esac
+  mkdir -p "$(dirname "$PICKED")"; printf '%s %s\n' "$platform" "$id" >"$PICKED"; say "From now on: $name"
+}
+# Sets PLATFORM and ID_; asks the first time.
+picked_device() { [ -s "$PICKED" ] || device; read -r PLATFORM ID_ <"$PICKED"; }
+run() {
+  picked_device
+  case $PLATFORM in android) exec "$PLATFORMS/Android/compose-android" run ;; linux) exec "$PLATFORMS/Linux/compose-linux" run ;; apple) exec "$PLATFORMS/Apple/compose-apple" run "$ID_" ;; esac
+}
+logs() {
+  local now old= job=
+  trap '[ -z "$job" ] || kill "$job" 2>/dev/null' EXIT
+  while :; do
+    now=$(cat "$PICKED" 2>/dev/null || true)
+    if [ "$now" != "$old" ]; then
+      [ -z "$job" ] || { kill "$job" 2>/dev/null || true; wait "$job" 2>/dev/null || true; }; job=; old=$now
+      case $now in
+        android*) "$PLATFORMS/Android/compose-android" logs --follow </dev/null & job=$! ;;
+        apple*) "$PLATFORMS/Apple/compose-apple" logs "${now#* }" </dev/null & job=$! ;;
+        linux*) say "On Linux the app's words are with the build's." ;;
+      esac
+    fi
+    sleep 1
+  done
+}
 # `swift multiplatform` runs swift-multiplatform when that is on the PATH.
 link() {
   local bin=$HOME/.local/bin; mkdir -p "$bin"
@@ -80,7 +133,9 @@ while [ $# -gt 0 ]; do case $1 in
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 case $COMMAND in
-  new) new ;; module) module ;; rex) app_root || die "This is not an app: no compose.properties here or above."; exec "$PLATFORMS/rex/open.sh" "$PLATFORMS/swift-multiplatform" "${TARGET:-android}" "$ROOT" ;; ios) ios ;;
+  new) new ;; module) module ;; device) device ;; run) run ;; logs) logs ;;
+  rex) app_root || die "This is not an app: no compose.properties here or above."; if [ -n "$TARGET" ]; then device; else picked_device; fi; exec "$PLATFORMS/rex/open.sh" "$PLATFORMS/swift-multiplatform" "$ROOT" ;;
+  ios) ios ;;
   # A folder of its own, so that the tests and a build don't wait for each other.
   test) app_root || die "This is not an app: no compose.properties here or above."; cd "$ROOT"; COMPOSE_TESTS=1 exec swift test --scratch-path .build/tests ;; link) link ;; editor) exec "$PLATFORMS/Android/compose-android" editor ;;
   check) say "Android"; "$PLATFORMS/Android/compose-android" check || true; if [ "$(uname -s)" = Linux ]; then say "Linux"; "$PLATFORMS/Linux/compose-linux" check || true; else

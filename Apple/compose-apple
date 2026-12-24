@@ -1,0 +1,51 @@
+#!/bin/bash
+# compose-apple: builds an app and runs it in an iPhone or iPad simulator or on this Mac, without opening Xcode. Used by swift-multiplatform,
+# whose `device` picks which.
+#   compose-apple devices | build <id> | run <id> | logs <id>       <id>: "mac", or a simulator's
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$HERE/../compose-common.sh"
+# One a line: id, name.
+devices() {
+  printf 'mac\tThis Mac\n'
+  xcrun simctl list devices available 2>/dev/null | awk '/^-- /{ios=($2=="iOS"); v=$3; next}
+    ios && match($0,/\([0-9A-F]+-[0-9A-F-]+\)/) { id=substr($0,RSTART+1,RLENGTH-2); n=substr($0,1,RSTART-2); sub(/^ +/,"",n); printf "%s\t%s, simulator (iOS %s)\n", id, n, v }'
+}
+find_app() {
+  app_root || die "This is not an app: no compose.properties here or above."
+  PRODUCT=$(property product); LOG=$ROOT/.build/app-output.txt; DATA=$ROOT/.build/xcode
+  PROJECT=$(ls -d "$ROOT"/platform/ios/*.xcodeproj "$ROOT"/ios/*.xcodeproj 2>/dev/null | head -1) || true; [ -n "$PROJECT" ] || die "There is no Xcode project in $ROOT/platform/ios"
+  if [ "$DEVICE" = mac ]; then APP=$DATA/Build/Products/Debug-maccatalyst/$PRODUCT.app; else APP=$DATA/Build/Products/Debug-iphonesimulator/$PRODUCT.app; fi
+}
+build() {
+  local to="id=$DEVICE" sign=() log=$ROOT/.build/xcode-build.txt
+  # Signed for this Mac only: no Apple account needed.
+  [ "$DEVICE" != mac ] || { to="platform=macOS,variant=Mac Catalyst"; sign=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=); }
+  mkdir -p "$ROOT/.build"; say "Building for $(devices | awk -F'\t' -v d="$DEVICE" '$1==d{print $2}')"
+  if ! COMPOSE_PLATFORM=apple xcodebuild build -project "$PROJECT" -scheme "$PRODUCT" -destination "$to" -derivedDataPath "$DATA" \
+      -skipMacroValidation -skipPackagePluginValidation -quiet ${sign[@]+"${sign[@]}"} >"$log" 2>&1; then
+    swift_errors "$log"; grep -E '^xcodebuild: error|error: ' "$log" | grep -v '^/.*: error:' | sort -u | head -10 || true
+    die "The build failed. Everything it said: $log"
+  fi
+}
+run() {
+  build; local id; id=$(plutil -extract CFBundleIdentifier raw "$(ls "$APP/Contents/Info.plist" "$APP/Info.plist" 2>/dev/null | head -1)")
+  : >"$LOG"       # emptied, not replaced: `logs` keeps reading it
+  if [ "$DEVICE" = mac ]; then
+    pkill -f "^$APP/Contents/MacOS/" || true; sleep 0.5
+    # Unbuffered, so that what the app prints is there at once.
+    open --env NSUnbufferedIO=YES --stdout "$LOG" --stderr "$LOG" "$APP"
+  else
+    xcrun simctl list devices booted | grep -qF "$DEVICE" || { say "Starting the simulator"; xcrun simctl boot "$DEVICE"; }
+    xcrun simctl bootstatus "$DEVICE" >/dev/null
+    # The window of the simulators: DeviceHub since Xcode 27, before that Simulator.
+    open "$(xcode-select -p)/../Applications/DeviceHub.app" 2>/dev/null || open -a Simulator 2>/dev/null || true
+    xcrun simctl install "$DEVICE" "$APP"
+    SIMCTL_CHILD_NSUnbufferedIO=YES xcrun simctl launch --terminate-running-process --stdout="$LOG" --stderr="$LOG" "$DEVICE" "$id" >/dev/null
+  fi
+  say "Running."
+}
+logs() { mkdir -p "$ROOT/.build"; touch "$LOG"; say "What the app prints."; exec tail -n +1 -F "$LOG" 2>/dev/null; }
+[ "$(uname -s)" = Darwin ] || die "iPhone, iPad and Mac apps are built on a Mac."
+COMMAND=${1:-}; DEVICE=${2:-}
+case $COMMAND in devices) devices ;; build|run|logs) [ -n "$DEVICE" ] || die "Which device?"; find_app; $COMMAND ;; *) sed -n 2,4p "${BASH_SOURCE[0]}"; exit 1 ;; esac

@@ -469,9 +469,12 @@ run() {
 }
 # Every start of the app, until Ctrl-C.
 follow() {
-  pick_device; local pid old=none job=; say "What the app prints. Waiting for it to start."
+  local fixed=$DEVICE; pick_device; local pid old=none job=; say "What the app prints. Waiting for it to start."
   trap '[ -z "$job" ] || kill "$job" 2>/dev/null' EXIT
+  local now
   while :; do
+    # Another phone was picked meanwhile: on to that one.
+    now=$(picked "$(connected)"); if [ -z "$fixed" ] && [ -n "$now" ] && [ "$now" != "$DEVICE" ]; then DEVICE=$now old=none; say "Now $(name "$DEVICE")"; fi
     pid=$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" </dev/null 2>/dev/null | tr -d '\r' || true)
     if [ "$pid" != "$old" ]; then
       [ -z "$job" ] || { kill "$job" 2>/dev/null || true; wait "$job" 2>/dev/null || true; }; job=; old=$pid
