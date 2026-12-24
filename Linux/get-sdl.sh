@@ -17,7 +17,7 @@ tar -xzf "$to/$tar" -C "$to/build"
 # Sound, cameras and controllers are left out. Without Wayland or X11 headers SDL would quietly build without them.
 cmake -S "$to/build/SDL3-$version" -B "$to/build/out" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$to/$version" -DCMAKE_INSTALL_LIBDIR=lib \
   -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_AUDIO=OFF -DSDL_CAMERA=OFF -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF \
-  -DSDL_WAYLAND=ON -DSDL_X11=ON >"$to/build/cmake.log"
+  -DSDL_WAYLAND=ON -DSDL_X11=ON -DSDL_KMSDRM=OFF >"$to/build/cmake.log"
 grep -E "SDL_(VIDEO_DRIVER_WAYLAND|VIDEO_DRIVER_X11|VIDEO_OPENGL_ES2|VIDEO_OPENGL_EGL|USE_IME|DBUS)|Enabled|Wayland|X11" "$to/build/cmake.log" | head -20 || true
 ninja -C "$to/build/out" -j "${JOBS:-3}" install >"$to/build/ninja.log"
 rm -rf "$to/build"

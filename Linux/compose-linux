@@ -124,7 +124,7 @@ check() {
   for header in fontconfig/fontconfig.h:libfontconfig-dev ft2build.h:libfreetype-dev openssl/evp.h:libssl-dev curl/curl.h:libcurl4-openssl-dev \
       X11/Xlib.h:libx11-dev X11/extensions/Xext.h:libxext-dev X11/extensions/Xrandr.h:libxrandr-dev X11/Xcursor/Xcursor.h:libxcursor-dev X11/extensions/Xfixes.h:libxfixes-dev \
       X11/extensions/XInput2.h:libxi-dev X11/extensions/scrnsaver.h:libxss-dev X11/extensions/XTest.h:libxtst-dev wayland-client.h:libwayland-dev xkbcommon/xkbcommon.h:libxkbcommon-dev \
-      EGL/egl.h:libegl-dev GLES2/gl2.h:libgles-dev xf86drm.h:libdrm-dev gbm.h:libgbm-dev dbus/dbus.h:libdbus-1-dev ibus.h:libibus-1.0-dev libudev.h:libudev-dev libdecor.h:libdecor-0-dev; do
+      EGL/egl.h:libegl-dev GLES2/gl2.h:libgles-dev dbus/dbus.h:libdbus-1-dev ibus.h:libibus-1.0-dev libudev.h:libudev-dev libdecor.h:libdecor-0-dev; do
     package=${header#*:}; header=${header%:*}
     if [ -n "$(find /usr/include -maxdepth 4 -path "*/$header" 2>/dev/null | head -1)" ]; then row ok "$package"
     else row no "$package" "sudo apt install $package"; fi
