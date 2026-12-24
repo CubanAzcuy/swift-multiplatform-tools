@@ -21,7 +21,7 @@ compose-linux <command>
   device <name>      uses that one from now on     (--ssh-config <file>;  "local" is this computer)
   build              builds the app in this folder, fast and with names (--release: without names, to ship)
   test               runs the app's tests and draws every screen; differing from Tests/Screenshots fails (--record)
-  run                builds and starts it; there is no window yet, so it draws its first screen
+  run                builds and opens its window (on another computer: on that one's desktop)
   shot [screen…]     screenshots, in .build/linux-out/shots   (--size 393x852@2)
   audit              size, shared libraries, full Foundation; what takes the space
   profile [seconds]  records with perf where the time goes (10 s)
@@ -32,6 +32,21 @@ compose-linux <command>
   --device <name>    which computer, just this once
   --debug            build without optimising
 T
+}
+
+# The packages of their own that an app may use, beside MetalCompose's folder: each is told to Package.swift by a variable.
+SIBLINGS="Tile:TILE_PATH ComposeDatabase:COMPOSEDATABASE_PATH"
+siblings() {
+  local s name var folder
+  for s in $SIBLINGS; do
+    name=${s%:*} var=${s#*:}
+    folder=${!var:-$LIBRARY/../../$name}
+    if [ -f "$folder/Package.swift" ]; then
+      folder=$(cd "$folder" && pwd); export "$var=$folder" METALCOMPOSE_PATH=$LIBRARY
+    elif grep -qs "$var" "$PACKAGE/Package.swift"; then
+      echo "MISSING PACKAGE: $name is not at $folder. The app's pages that need it can't work. Put it there or set $var." >&2
+    fi
+  done
 }
 
 # --- which computer
@@ -77,6 +92,14 @@ remote() {
   local skip=(--exclude .build --exclude .git --exclude .gradle --exclude jniLibs --exclude app/build --exclude host/build --exclude .DS_Store)
   "${ssh[@]}" "$DEVICE" "mkdir -p $lib" </dev/null
   rsync -az --delete "${skip[@]}" -e "$rsh" "$LIBRARY/" "$DEVICE:$lib/"
+  local s folder beside=
+  for s in $SIBLINGS; do
+    folder=$(printenv "${s#*:}" || echo "$LIBRARY/../../${s%:*}")
+    [ -f "$folder/Package.swift" ] || continue
+    "${ssh[@]}" "$DEVICE" "mkdir -p $home/compose-linux/siblings/${s%:*}" </dev/null
+    rsync -az --delete "${skip[@]}" -e "$rsh" "$folder/" "$DEVICE:$home/compose-linux/siblings/${s%:*}/"
+    beside="$beside ${s#*:}=$home/compose-linux/siblings/${s%:*}"
+  done
   if [ -n "$ROOT" ]; then
     # The library's own folder, for its tests, is already there.
     if [ "$ROOT" = "$LIBRARY" ]; then app=$lib
@@ -88,7 +111,7 @@ remote() {
       rsync -az --delete "${skip[@]}" -e "$rsh" "$ROOT/" "$DEVICE:$app/"
     fi
   fi
-  local command; command="cd ${app:-$lib} && METALCOMPOSE_DIR=$lib SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
+  local command; command="cd ${app:-$lib} && METALCOMPOSE_DIR=$lib$beside SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
   local status=0
   if [ "$COMMAND" = debug ]; then
     [ ! -t 0 ] || ssh+=(-t)
@@ -114,8 +137,17 @@ check() {
   if command -v clang++ >/dev/null || command -v g++ >/dev/null; then row ok "C++ compiler"; else row no "C++ compiler" "sudo apt install clang"; fi
   if ls "$skia"/out/*/libskia.a >/dev/null 2>&1; then row ok "Skia  $skia"
   else row no "Skia" "$HERE/get-skia.sh   (needs curl and unzip; 48 MB, arm64 only so far)"; fi
+  local tool
+  for tool in cmake:cmake ninja:ninja-build pkg-config:pkg-config; do
+    if command -v ${tool%:*} >/dev/null; then row ok "${tool#*:}"; else row no "${tool#*:} (only for the window)" "sudo apt install ${tool#*:}"; fi
+  done
+  if [ -f "${SDL_DIR:-$HOME/dl/sdl/current}/lib/libSDL3.a" ]; then row ok "SDL (the window)"
+  else row no "SDL (only for the window)" "$HERE/get-sdl.sh   (needs cmake, ninja and the headers below)"; fi
   local header package
-  for header in fontconfig/fontconfig.h:libfontconfig-dev ft2build.h:libfreetype-dev openssl/evp.h:libssl-dev curl/curl.h:libcurl4-openssl-dev; do
+  for header in fontconfig/fontconfig.h:libfontconfig-dev ft2build.h:libfreetype-dev openssl/evp.h:libssl-dev curl/curl.h:libcurl4-openssl-dev \
+      X11/Xlib.h:libx11-dev X11/extensions/Xext.h:libxext-dev X11/extensions/Xrandr.h:libxrandr-dev X11/Xcursor/Xcursor.h:libxcursor-dev X11/extensions/Xfixes.h:libxfixes-dev \
+      X11/extensions/XInput2.h:libxi-dev X11/extensions/scrnsaver.h:libxss-dev X11/extensions/XTest.h:libxtst-dev wayland-client.h:libwayland-dev xkbcommon/xkbcommon.h:libxkbcommon-dev \
+      sqlite3.h:libsqlite3-dev EGL/egl.h:libegl-dev GLES2/gl2.h:libgles-dev dbus/dbus.h:libdbus-1-dev ibus.h:libibus-1.0-dev libudev.h:libudev-dev libdecor.h:libdecor-0-dev; do
     package=${header#*:}; header=${header%:*}
     if [ -n "$(find /usr/include -maxdepth 4 -path "*/$header" 2>/dev/null | head -1)" ]; then row ok "$package"
     else row no "$package" "sudo apt install $package"; fi
@@ -138,8 +170,11 @@ find_app() {
   else die "No app here: this folder has no compose.properties. Make one with: compose-linux new MyApp"; fi
 }
 skia() {
+  siblings
   export SKIA_DIR=${SKIA_DIR:-$HOME/dl/skia/current}
   ls "$SKIA_DIR"/out/*/libskia.a >/dev/null 2>&1 || die "Skia is not there ($SKIA_DIR). compose-linux check says how to get it."
+  # Without SDL everything but the window builds.
+  export SDL_DIR=${SDL_DIR:-$HOME/dl/sdl/current}
 }
 environment() { skia; OUT=$PACKAGE/$OUT_NAME; mkdir -p "$OUT"; }
 # $1: release or debug; then more flags. Sets BIN. SCRATCH keeps builds that differ in flags apart.
@@ -171,7 +206,16 @@ draw() {
   for s in $all; do "$BIN" shot "$s" "$w" "$h" "$d" "$dir/$s.png" || die "Drawing $s failed."; echo "  $dir/$s.png"; done
 }
 shot() { environment; compile "$(kind)"; say "Screenshots"; draw "$OUT/shots" ${ARGS[@]+"${ARGS[@]}"}; }
-run() { environment; compile "$(kind)"; say "Running"; (cd "$OUT" && "$BIN" ${ARGS[@]+"${ARGS[@]}"}); }
+# In the app's folder, so that assets/ is found. A shell from ssh has no display: take the one of the person who is logged in.
+run() {
+  environment; compile "$(kind)"; say "Running"
+  if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+    local socket; socket=$(ls "/run/user/$(id -u)" 2>/dev/null | grep -m1 -E '^wayland-[0-9]+$' || true)
+    [ -z "$socket" ] || export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=$socket
+    [ -n "$socket" ] || die "No display here. Log in to the desktop of that computer first."
+  fi
+  (cd "$PACKAGE" && "$BIN" ${ARGS[@]+"${ARGS[@]}"})
+}
 run_tests() {
   skia
   local tests=$PACKAGE/Tests; [ -d "$tests" ] || tests=$PACKAGE/tests         # Linux tells them apart
@@ -261,7 +305,13 @@ T
   chmod +x "$d/$name"
   { echo "Built on $(. /etc/os-release && echo "$PRETTY_NAME"), $(uname -m). It needs a system at least as new, with these libraries:"
     ldd "$d/bin/$PRODUCT" | awk '$3 ~ /^\/(usr\/)?lib\// {print "  " $1}' | sort
-    echo "and fonts (found through fontconfig), unless the app brings its own."; } >"$d/REQUIRES.txt"
+    echo "and fonts (found through fontconfig), unless the app brings its own."
+    # SDL loads these itself when the window opens, so ldd doesn't see them. Every desktop has them.
+    echo "For the window, loaded when it opens:"
+    printf '  %s\n' "libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 libxkbcommon.so.0 (Wayland)" \
+      "libdecor-0.so.0 (window frames where the desktop draws none, GNOME)" \
+      "libX11.so.6 libXext.so.6 libXrandr.so.2 libXcursor.so.1 libXi.so.6 libXfixes.so.3 (X11 only)" \
+      "libdbus-1.so.3 and dbus-send (desktop settings, input methods)"; } >"$d/REQUIRES.txt"
   tar -C "$OUT" -czf "$d.tar.gz" "$folder"
   say "Packaged $d.tar.gz ($(mb "$(wc -c <"$d.tar.gz")"); $(du -sm "$d" | cut -f1) MB unpacked)"
 }
