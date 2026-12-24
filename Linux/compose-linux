@@ -34,6 +34,21 @@ compose-linux <command>
 T
 }
 
+# The packages of their own that an app may use, beside MetalCompose's folder: each is told to Package.swift by a variable.
+SIBLINGS="Tile:TILE_PATH ComposeDatabase:COMPOSEDATABASE_PATH"
+siblings() {
+  local s name var folder
+  for s in $SIBLINGS; do
+    name=${s%:*} var=${s#*:}
+    folder=${!var:-$LIBRARY/../../$name}
+    if [ -f "$folder/Package.swift" ]; then
+      folder=$(cd "$folder" && pwd); export "$var=$folder" METALCOMPOSE_PATH=$LIBRARY
+    elif grep -qs "$var" "$PACKAGE/Package.swift"; then
+      echo "MISSING PACKAGE: $name is not at $folder. The app's pages that need it can't work. Put it there or set $var." >&2
+    fi
+  done
+}
+
 # --- which computer
 ssh_hosts() { [ ! -f "$1" ] || awk 'tolower($1)=="host"{for(i=2;i<=NF;i++) if($i !~ /[*?!]/) print $i}' "$1"; }
 # Without "quiet", it is an error to have no computer to build on.
@@ -77,6 +92,14 @@ remote() {
   local skip=(--exclude .build --exclude .git --exclude .gradle --exclude jniLibs --exclude app/build --exclude host/build --exclude .DS_Store)
   "${ssh[@]}" "$DEVICE" "mkdir -p $lib" </dev/null
   rsync -az --delete "${skip[@]}" -e "$rsh" "$LIBRARY/" "$DEVICE:$lib/"
+  local s folder beside=
+  for s in $SIBLINGS; do
+    folder=$(printenv "${s#*:}" || echo "$LIBRARY/../../${s%:*}")
+    [ -f "$folder/Package.swift" ] || continue
+    "${ssh[@]}" "$DEVICE" "mkdir -p $home/compose-linux/siblings/${s%:*}" </dev/null
+    rsync -az --delete "${skip[@]}" -e "$rsh" "$folder/" "$DEVICE:$home/compose-linux/siblings/${s%:*}/"
+    beside="$beside ${s#*:}=$home/compose-linux/siblings/${s%:*}"
+  done
   if [ -n "$ROOT" ]; then
     # The library's own folder, for its tests, is already there.
     if [ "$ROOT" = "$LIBRARY" ]; then app=$lib
@@ -88,7 +111,7 @@ remote() {
       rsync -az --delete "${skip[@]}" -e "$rsh" "$ROOT/" "$DEVICE:$app/"
     fi
   fi
-  local command; command="cd ${app:-$lib} && METALCOMPOSE_DIR=$lib SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
+  local command; command="cd ${app:-$lib} && METALCOMPOSE_DIR=$lib$beside SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $lib/Platforms/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
   local status=0
   if [ "$COMMAND" = debug ]; then
     [ ! -t 0 ] || ssh+=(-t)
@@ -124,7 +147,7 @@ check() {
   for header in fontconfig/fontconfig.h:libfontconfig-dev ft2build.h:libfreetype-dev openssl/evp.h:libssl-dev curl/curl.h:libcurl4-openssl-dev \
       X11/Xlib.h:libx11-dev X11/extensions/Xext.h:libxext-dev X11/extensions/Xrandr.h:libxrandr-dev X11/Xcursor/Xcursor.h:libxcursor-dev X11/extensions/Xfixes.h:libxfixes-dev \
       X11/extensions/XInput2.h:libxi-dev X11/extensions/scrnsaver.h:libxss-dev X11/extensions/XTest.h:libxtst-dev wayland-client.h:libwayland-dev xkbcommon/xkbcommon.h:libxkbcommon-dev \
-      EGL/egl.h:libegl-dev GLES2/gl2.h:libgles-dev dbus/dbus.h:libdbus-1-dev ibus.h:libibus-1.0-dev libudev.h:libudev-dev libdecor.h:libdecor-0-dev; do
+      sqlite3.h:libsqlite3-dev EGL/egl.h:libegl-dev GLES2/gl2.h:libgles-dev dbus/dbus.h:libdbus-1-dev ibus.h:libibus-1.0-dev libudev.h:libudev-dev libdecor.h:libdecor-0-dev; do
     package=${header#*:}; header=${header%:*}
     if [ -n "$(find /usr/include -maxdepth 4 -path "*/$header" 2>/dev/null | head -1)" ]; then row ok "$package"
     else row no "$package" "sudo apt install $package"; fi
@@ -147,6 +170,7 @@ find_app() {
   else die "No app here: this folder has no compose.properties. Make one with: compose-linux new MyApp"; fi
 }
 skia() {
+  siblings
   export SKIA_DIR=${SKIA_DIR:-$HOME/dl/skia/current}
   ls "$SKIA_DIR"/out/*/libskia.a >/dev/null 2>&1 || die "Skia is not there ($SKIA_DIR). compose-linux check says how to get it."
   # Without SDL everything but the window builds.
