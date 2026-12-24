@@ -16,7 +16,7 @@
 		23D0BECF968AB9CE754F3DC4 /* template */ = {isa = PBXFileReference; lastKnownFileType = folder; name = template; path = ..; sourceTree = SOURCE_ROOT; };
 		415B3FC881CE99E5E3739DB3 /* __PRODUCT__.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = __PRODUCT__.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		610E68B363B81B6F64D56877 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
-		9A5F29D8434A4B1A56FCFD30 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = ../assets; sourceTree = SOURCE_ROOT; };
+		9A5F29D8434A4B1A56FCFD30 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = ../../assets; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -112,7 +112,7 @@
 			mainGroup = EE293BA65B8F78BA04EC9158;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				E9693949A6540E53818B2CE8 /* XCLocalSwiftPackageReference ".." */,
+				E9693949A6540E53818B2CE8 /* XCLocalSwiftPackageReference "../.." */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = E5631666DFB90DFFD42FD6C0 /* Products */;
@@ -352,9 +352,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		E9693949A6540E53818B2CE8 /* XCLocalSwiftPackageReference ".." */ = {
+		E9693949A6540E53818B2CE8 /* XCLocalSwiftPackageReference "../.." */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = ..;
+			relativePath = ../..;
 		};
 /* End XCLocalSwiftPackageReference section */
 

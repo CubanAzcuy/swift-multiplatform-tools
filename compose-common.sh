@@ -46,12 +46,12 @@ editor_settings() {
   f=$1/.vscode/settings.json
   grep -q COMPOSE_PLATFORM "$f" || { sed 's|\("METALCOMPOSE_MACROS": "[^"]*"\)|\1, "COMPOSE_PLATFORM": "android"|' "$f" >"$f.new" && mv "$f.new" "$f"; }
 }
-# Makes a new app in $TARGET, named $NAME with the id $ID: modules for all platforms, and the native projects android and ios.
+# Makes a new app in $TARGET, named $NAME with the id $ID: modules for all platforms, and the native projects in platform/.
 new_app() {
   [ -n "$TARGET" ] || die "Where? $(basename "$0") new MyApp"
   [ ! -e "$TARGET" ] || die "$TARGET exists already."
   local folder; folder=$(basename "$TARGET"); local product; product=$(echo "$folder" | tr -cd 'A-Za-z0-9'); [[ $product =~ ^[A-Za-z] ]] || die "The folder's name has to start with a letter."
-  case $product in Core|CoreTests|FeatureHome|SharedApp|AndroidApp|LinuxApp|App|MetalCompose) die "$product is taken. Pick another name." ;; esac
+  case $product in Core|CoreTests|AppData|FeatureHome|SharedApp|AndroidApp|LinuxApp|App|MetalCompose) die "$product is taken. Pick another name." ;; esac
   local name=${NAME:-$folder} id=${ID:-com.example.$(echo "$product" | tr 'A-Z' 'a-z')}
   [[ $id =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]] || die "$id is not a valid app id. Use lowercase words with dots, such as com.example.myapp"
   mkdir -p "$TARGET"; cp -R "$PLATFORMS/template/." "$TARGET/"; TARGET=$(cd "$TARGET" && pwd)
@@ -68,6 +68,6 @@ new_app() {
       -e "s|__MACROS__|$(esc "$CACHES/compose-android/MetalComposeMacros")|g" -e "s|__SDK__|$SWIFT_SDK|g" -e "s|__SWIFT__|$SWIFT_VERSION|g" "$f" >"$f.new"
     [ ! -x "$f" ] || chmod +x "$f.new"; mv "$f.new" "$f"
   done
-  mv "$TARGET/ios/__PRODUCT__.xcodeproj" "$TARGET/ios/$product.xcodeproj"
+  mv "$TARGET/platform/ios/__PRODUCT__.xcodeproj" "$TARGET/platform/ios/$product.xcodeproj"
   say "Made $TARGET"; echo "  cd \"$TARGET\""
 }

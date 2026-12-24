@@ -80,12 +80,12 @@ Swift is built the same way as for `run`, so some variables are optimised away. 
 
 ```
 Package.swift              one shared target, and a thin one for each platform
-app/shared/App.swift       the whole app: App(). Every platform shows it
-app/android/               what only Android needs: compose_main, which it calls
-core/  feature/home/       modules; all folders: APP_FOLDERS.md
+source/app/App.swift       the whole app: App(). Every platform shows it
+platform/android/swift/    what only Android needs: compose_main, which it calls
+source/core, data, feature modules; all folders: APP_FOLDERS.md
 tests/core/                tests of the logic
 compose.properties         names for compose-android and compose-linux
-android/                   an ordinary Gradle project; open it in Android Studio if you like
+platform/android/          an ordinary Gradle project; open it in Android Studio if you like
 ```
 
 ```swift
