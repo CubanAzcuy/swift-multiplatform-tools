@@ -50,3 +50,14 @@ case "linux":
     package.targets.append(.executableTarget(name: "LinuxApp", dependencies: ["SharedApp", ui], path: "platform/linux"))
 default: break
 }
+
+// `swift-multiplatform test` runs the tests on this computer, without a phone: only they and the modules they need are built, not the screens.
+if Context.environment["COMPOSE_TESTS"] != nil {
+    var needed = Set<String>(), next = package.targets.filter { $0.type == .test }.map(\.name)
+    while let name = next.popLast() {
+        guard needed.insert(name).inserted, let target = package.targets.first(where: { $0.name == name }) else { continue }
+        for case .byNameItem(let dependency, _) in target.dependencies { next.append(dependency) }
+    }
+    package.targets.removeAll { !needed.contains($0.name) }
+    package.products = []
+}

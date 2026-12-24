@@ -12,7 +12,8 @@ swift-multiplatform <command>
   module <folder>     adds a module to this app, such as feature/search       (--platforms android,apple,linux)
   check               what this computer needs for each platform, and how to get it
   editor              adds Swift Multiplatform to VS Code: new projects, the phone picker, Run and Debug
-  rex [platform]      opens this app in Rex: a tab with the build, and the app's log below it
+  test                runs this app's tests on this computer, without a phone
+  rex [platform]      opens this app in Rex: files, code, build, tests and the app's log on one screen
   link                makes the command work in every folder: `swift multiplatform new MyApp`
 
   android <command>   run, build, test, debug, profile, logs, device …        (swift-multiplatform android help)
@@ -79,7 +80,9 @@ while [ $# -gt 0 ]; do case $1 in
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 case $COMMAND in
-  new) new ;; module) module ;; rex) app_root || die "This is not an app: no compose.properties here or above."; exec "$PLATFORMS/rex/open.sh" "$PLATFORMS/swift-multiplatform" "${TARGET:-android}" "$ROOT" ;; ios) ios ;; link) link ;; editor) exec "$PLATFORMS/Android/compose-android" editor ;;
+  new) new ;; module) module ;; rex) app_root || die "This is not an app: no compose.properties here or above."; exec "$PLATFORMS/rex/open.sh" "$PLATFORMS/swift-multiplatform" "${TARGET:-android}" "$ROOT" ;; ios) ios ;;
+  # A folder of its own, so that the tests and a build don't wait for each other.
+  test) app_root || die "This is not an app: no compose.properties here or above."; cd "$ROOT"; COMPOSE_TESTS=1 exec swift test --scratch-path .build/tests ;; link) link ;; editor) exec "$PLATFORMS/Android/compose-android" editor ;;
   check) say "Android"; "$PLATFORMS/Android/compose-android" check || true; if [ "$(uname -s)" = Linux ]; then say "Linux"; "$PLATFORMS/Linux/compose-linux" check || true; else
       say "iPhone and Mac"; bad=0; if xcodebuild -version >/dev/null 2>&1; then row ok "$(xcodebuild -version | head -1)"; else row no Xcode "Get it from the App Store"; fi; fi ;;
   help|-h|--help) usage ;; *) usage; die "Unknown command $COMMAND" ;;

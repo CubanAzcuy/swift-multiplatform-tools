@@ -44,7 +44,8 @@ ones seconds.
 | `ios` | Opens the Xcode project |
 | `check` | What this computer has and lacks |
 | `editor` | Adds the VS Code extension |
-| `rex` | Opens the app in [Rex](docs/REX.md) |
+| `test` | Runs the app's tests on this computer, without a phone |
+| `rex` | Opens the app in [Rex](docs/REX.md): files, code, build, tests and log on one screen |
 
 ## VS Code
 

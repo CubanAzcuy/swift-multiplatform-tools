@@ -1,19 +1,23 @@
 #!/bin/bash
-# Lays an app out in Rex: a tab with the build on top and what the running app prints below it, and a tab with the code. Run by `swift-multiplatform rex`, in the app's folder.
+# Lays an app out in Rex like a small editor of its own: files on the left, the code beside them, and below it the build, the tests and what
+# the app prints. Run by `swift-multiplatform rex`, in the app's folder.
 #   open.sh <the swift-multiplatform command> <android|linux> <the app's folder>
 set -euo pipefail
-TOOL=$1 PLATFORM=$2 APP=$3 NAME=$(basename "$3")
+TOOL=$1 PLATFORM=$2 APP=$3 NAME=$(basename "$3") HERE=$(cd "$(dirname "$0")" && pwd)
 command -v rex >/dev/null || { echo "Rex is not installed." >&2; exit 1; }
-# Asks here which phone, if there are several, not in both panes.
+for program in micro yazi; do command -v $program >/dev/null || { echo "The editor and the file list are missing: brew install micro yazi" >&2; exit 1; }; done
+# Asks here which phone, if there are several, not in the panes.
 [ "$PLATFORM" != android ] || "$TOOL" android pick
-window=$(rex window new "$NAME" --cwd "$APP" --keep-open --json -- "$TOOL" "$PLATFORM" run)
-block=$(printf %s "$window" | grep -oE 'block:[0-9a-f-]{36}' | head -1); [ -n "$block" ] || { echo "Rex opened no tab." >&2; exit 1; }
-# Only Android keeps the app's words apart from the build's.
-[ "$PLATFORM" != android ] || rex split -b "$block" --split=below --ratio 35 --focus=false --cwd "$APP" --label logs -- \
-  "$TOOL" android logs --follow
-# The code, in the terminal editor of your choice: $EDITOR, or Helix or Neovim if they are here. The build's tab stays in front.
-editor=${EDITOR:-$(command -v hx || command -v nvim || true)}
-if [ -n "$editor" ]; then
-  start=$APP; [ ! -d "$APP/source" ] || start=$APP/source
-  rex window new "$NAME code" --cwd "$APP" --focus=false -- sh -c "exec $editor \"\$0\"" "$start" >/dev/null
-else echo "For a tab with the code, install an editor for the terminal (brew install helix) or set EDITOR."; fi
+block() { grep -oE 'block:[0-9a-f-]{36}' | head -1; }
+pane() { rex split -b "$1" --split="$2" --ratio "$3" --label "$4" --focus=false --cwd "$APP" --json "${@:5}" | block; }
+
+first=$(find "$APP/source/app" "$APP/source" -name '*.swift' 2>/dev/null | head -1)
+editor=$(rex window new "$NAME" --cwd "$APP" --json -- micro ${first:+"$first"} | block); [ -n "$editor" ] || { echo "Rex opened no tab." >&2; exit 1; }
+start=$APP; [ ! -d "$APP/source" ] || start=$APP/source
+pane "$editor" left 20 files --env "EDITOR_BLOCK=$editor" --env "YAZI_CONFIG_HOME=$HERE/files" --env "REX_OPEN=$HERE/edit.sh" -- yazi "$start" >/dev/null
+build=$(pane "$editor" below 35 build -- "$HERE/again.sh" now "Build and run" "$TOOL" "$PLATFORM" run)
+if [ "$PLATFORM" = linux ]; then tests=$(pane "$build" right 50 tests -- "$HERE/again.sh" wait "Tests" "$TOOL" linux test)
+else
+  tests=$(pane "$build" right 66 tests -- "$HERE/again.sh" wait "Tests" "$TOOL" test)
+  pane "$tests" right 50 log -- "$TOOL" android logs --follow >/dev/null
+fi

@@ -1,0 +1,8 @@
+# The file list of `swift-multiplatform rex`: one column. Your own Yazi settings are not used or changed.
+[mgr]
+ratio = [0, 1, 0]
+show_hidden = false
+[opener]
+edit = [{ run = '"$REX_OPEN" %s', orphan = true, for = "unix" }]
+[open]
+rules = [{ url = "*", use = "edit" }]
