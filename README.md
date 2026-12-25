@@ -1,5 +1,8 @@
 # Swift Multiplatform Tools
 
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
+![State: experimental](https://img.shields.io/badge/state-experimental-orange)
+
 Everything to start an app with [Swift Multiplatform](https://github.com/CubanAzcuy/swift-multiplatform): one command that makes, builds, runs and debugs it, and
 buttons for VS Code.
 
@@ -76,4 +79,8 @@ What a library needs on Android comes along by itself.
 
 ## License
 
-Apache License 2.0, in [LICENSES](LICENSES). `Android/icu` holds data of [ICU](Android/icu/LICENSE).
+[Apache License 2.0](LICENSE).
+
+`Android/icu` holds data of [ICU](Android/icu/LICENSE).
+
+Want to help? See [Contributing](CONTRIBUTING.md).
