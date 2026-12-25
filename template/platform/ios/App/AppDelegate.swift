@@ -17,9 +17,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
-        let window = UIWindow(windowScene: scene), controller = UIViewController()
-        controller.view = ComposeView(frame: window.bounds) { App() }
-        window.rootViewController = controller
+        // The library's controller: status bar, home indicator and first responder follow what the app's screens ask.
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = ComposeUIViewController { App() }
         window.makeKeyAndVisible()
         self.window = window
     }
