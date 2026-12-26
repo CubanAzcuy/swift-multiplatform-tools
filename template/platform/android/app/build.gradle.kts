@@ -6,7 +6,7 @@ android {
     sourceSets { getByName("main") { assets.srcDir("../../../assets") } }        // shared with the other platforms
     defaultConfig {
         applicationId = "__ID__"
-        minSdk = 29
+        minSdk = 28
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"

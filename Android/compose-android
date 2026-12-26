@@ -6,7 +6,7 @@ HERE=$(cd "$(dirname "$SELF")" && pwd)
 . "$HERE/../compose-common.sh"
 # Package.swift takes the modules' folders for this platform.
 export COMPOSE_PLATFORM=android
-MIN_SDK=${MIN_SDK:-29}
+MIN_SDK=${MIN_SDK:-28}
 
 usage() { cat <<'T'
 swift-multiplatform android <command>

@@ -97,5 +97,5 @@ views, use `ComposeView(context)` in a layout. One `ComposeView` at a time for n
 
 ## What it needs
 
-Swift 6.4.4 with its Android SDK, Android Studio (for the SDK and Java) and an NDK. Phones from Android 10, 64-bit.
+Swift 6.4.4 with its Android SDK, Android Studio (for the SDK and Java) and an NDK. Phones and televisions from Android 9, 64-bit.
 A Mac is what this was tried on; Linux should work the same but hasn't been tried.
