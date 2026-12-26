@@ -95,4 +95,4 @@ writes each frame into a picture, `COMPOSE_QUIT_AFTER=<frames>` closes the windo
 - A screen reader, drag and drop, the primary selection, file dialogs, notifications.
 - Themes for GNOME, KDE Plasma, COSMIC and Cinnamon; the desktop's accent and font are read but nothing draws with them yet.
 - Desktop files and icons, Flatpak or AppImage.
-- x86_64: Skia's checksum is only there for arm64.
+- A test on x86_64: its Skia is downloaded and checked, but nothing has been built with it yet.
