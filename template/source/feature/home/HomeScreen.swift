@@ -10,7 +10,7 @@ public func HomeScreen(greetings: GreetingRepository) {
     let greeting = remember { greetings.greeting() }
     // Which button the remote or the keyboard is on.
     let button = remember { MutableInteractionSource() }, focused = button.collectIsFocusedAsState().value
-    let unit = CGFloat(screenScale), shape = Shape.rounded(24 * unit)
+    let unit = screenScale, shape = Shape.rounded(24 * unit)
     Column(Modifier.empty.fillMaxSize().background(colors.background).safeDrawingPadding().padding(24 * unit), verticalArrangement: .spacedBy(16 * unit)) {
         BasicText("__NAME__", style: TextStyle(size: 32 * unit).copy(fontWeight: .bold, color: colors.label))
         BasicText(greeting, style: TextStyle(size: 16 * unit).copy(color: colors.secondaryLabel))
