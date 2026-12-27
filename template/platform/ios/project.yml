@@ -3,14 +3,15 @@ name: __PRODUCT__
 options:
   deploymentTarget:
     iOS: "17.0"
+    tvOS: "17.0"
 packages:
   App:
     path: ../..
 targets:
   __PRODUCT__:
     type: application
-    platform: iOS
-    supportedDestinations: [iOS, macCatalyst]
+    platform: auto
+    supportedDestinations: [iOS, macCatalyst, tvOS]
     sources:
       - App
       - path: ../../assets
@@ -35,6 +36,6 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        TARGETED_DEVICE_FAMILY: "1,2"
+        TARGETED_DEVICE_FAMILY: "1,2,3"
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic

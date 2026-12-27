@@ -1,5 +1,5 @@
 #!/bin/bash
-# compose-apple: builds an app and runs it in an iPhone or iPad simulator or on this Mac, without opening Xcode. Used by swift-multiplatform,
+# compose-apple: builds an app and runs it in an iPhone, iPad or Apple TV simulator or on this Mac, without opening Xcode. Used by swift-multiplatform,
 # whose `device` picks which.
 #   compose-apple devices | build <id> | run <id> | logs <id>       <id>: "mac", or a simulator's
 set -euo pipefail
@@ -8,14 +8,14 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # One a line: id, name.
 devices() {
   printf 'mac\tThis Mac\n'
-  xcrun simctl list devices available 2>/dev/null | awk '/^-- /{ios=($2=="iOS"); v=$3; next}
-    ios && match($0,/\([0-9A-F]+-[0-9A-F-]+\)/) { id=substr($0,RSTART+1,RLENGTH-2); n=substr($0,1,RSTART-2); sub(/^ +/,"",n); printf "%s\t%s, simulator (iOS %s)\n", id, n, v }'
+  xcrun simctl list devices available 2>/dev/null | awk '/^-- /{os=$2; ours=(os=="iOS" || os=="tvOS"); v=$3; next}
+    ours && match($0,/\([0-9A-F]+-[0-9A-F-]+\)/) { id=substr($0,RSTART+1,RLENGTH-2); n=substr($0,1,RSTART-2); sub(/^ +/,"",n); printf "%s\t%s, simulator (%s %s)\n", id, n, os, v }'
 }
 find_app() {
   app_root || die "This is not an app: no compose.properties here or above."
   PRODUCT=$(property product); LOG=$ROOT/.build/app-output.txt; DATA=$ROOT/.build/xcode
   PROJECT=$(ls -d "$ROOT"/platform/ios/*.xcodeproj "$ROOT"/ios/*.xcodeproj 2>/dev/null | head -1) || true; [ -n "$PROJECT" ] || die "There is no Xcode project in $ROOT/platform/ios"
-  if [ "$DEVICE" = mac ]; then APP=$DATA/Build/Products/Debug-maccatalyst/$PRODUCT.app; else APP=$DATA/Build/Products/Debug-iphonesimulator/$PRODUCT.app; fi
+  if [ "$DEVICE" = mac ]; then APP=$DATA/Build/Products/Debug-maccatalyst/$PRODUCT.app; elif devices | grep -F "$DEVICE" | grep -q "(tvOS "; then APP=$DATA/Build/Products/Debug-appletvsimulator/$PRODUCT.app; else APP=$DATA/Build/Products/Debug-iphonesimulator/$PRODUCT.app; fi
 }
 build() {
   local to="id=$DEVICE" sign=() log=$ROOT/.build/xcode-build.txt

@@ -8,12 +8,12 @@ HERE=$(cd "$(dirname "$SELF")" && pwd)/Android
 usage() { cat <<'T'
 swift-multiplatform <command>
 
-  new <folder>        makes a new app for Android, iPhone, Mac and Linux      (--name "My App"  --id com.example.myapp)
+  new <folder>        makes a new app for phones, TVs, Mac and Linux          (--name "My App"  --id com.example.myapp)
   module <folder>     adds a module to this app, such as feature/search       (--platforms android,apple,linux)
   check               what this computer needs for each platform, and how to get it
   editor              adds Swift Multiplatform to VS Code: new projects, the phone picker, Run and Debug
   test                runs this app's tests on this computer, without a phone
-  device [name]       picks where the app runs: an Android phone, an iPhone or iPad simulator, this Mac or a Linux computer
+  device [name]       picks where the app runs: an Android phone, an iPhone, iPad or Apple TV simulator, this Mac or Linux
   run                 builds the app and starts it there
   logs                shows what it prints there, also after it starts again; Ctrl-C ends it
   rex                 opens this app in Rex: files, code, build, tests and the app's log on one screen
