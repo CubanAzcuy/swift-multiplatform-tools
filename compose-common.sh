@@ -25,11 +25,17 @@ app_root() {
   ROOT=$PWD
   while [ ! -f "$ROOT/compose.properties" ]; do [ "$ROOT" = / ] && return 1; ROOT=$(dirname "$ROOT"); done
 }
+# Whether the app's manifest, or that of a package in the list $1, is newer than the list or gone.
+newer_manifest() {
+  local p; [ ! "$PACKAGE/Package.swift" -nt "$1" ] || return 0
+  while IFS= read -r p; do [ -f "$p/Package.swift" ] && [ ! "$p/Package.swift" -nt "$1" ] || return 0; done < <(sed 1d "$1")
+  return 1
+}
 # The folders of the packages the app is made of, one a line, as Swift Package Manager has them: checkouts from GitHub, or folders on this
 # computer when SWIFT_MULTIPLATFORM_LOCAL is set. Asked again when a manifest, the platform or that variable changed.
 packages() {
   local list=$PACKAGE/.build/packages-$COMPOSE_PLATFORM.txt key="# ${SWIFT_MULTIPLATFORM_LOCAL:-GitHub}" json
-  if [ ! -s "$list" ] || [ "$(head -1 "$list")" != "$key" ] || [ "$PACKAGE/Package.swift" -nt "$list" ] || [ "$PACKAGE/Package.resolved" -nt "$list" ]; then
+  if [ ! -s "$list" ] || [ "$(head -1 "$list")" != "$key" ] || [ "$PACKAGE/Package.resolved" -nt "$list" ] || newer_manifest "$list"; then
     mkdir -p "$PACKAGE/.build"
     json=$(swift_ package show-dependencies --format json 2>"$list.log") || { grep -E 'error|fatal' "$list.log" | head -5 >&2; die "Swift Package Manager could not get the app's packages. Everything it said: $list.log
 If it could not log in to GitHub: gh auth login, then gh auth setup-git"; }
