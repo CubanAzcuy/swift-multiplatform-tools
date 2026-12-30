@@ -4,7 +4,7 @@ A Linux app opens a window (SDL3, Skia on OpenGL ES) on Wayland or X11. Its scre
 test, measure, debug and package them without a display.
 
 ```
-swift-multiplatform new ~/MyApp       one app for Android, iPhone, Mac and Linux: [its folders](https://github.com/CubanAzcuy/swift-multiplatform/blob/main/docs/multiplatform/APP_FOLDERS.md)
+swift-multiplatform new ~/MyApp       one app for Android, iPhone, iPad, Mac, Apple TV, Android TV and Linux: [its folders](https://github.com/CubanAzcuy/swift-multiplatform/blob/main/docs/multiplatform/APP_FOLDERS.md)
 cd ~/MyApp && swift-multiplatform linux check             what is installed, what is missing
 swift-multiplatform linux test                            tests and screenshots
 ```

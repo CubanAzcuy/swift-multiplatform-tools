@@ -30,8 +30,8 @@ While the repos are private, git has to be logged in: `gh auth login`, then `gh 
 ```sh
 swift-multiplatform new MyApp --name "My App" --id com.example.myapp
 cd MyApp
-swift-multiplatform android run      # on the phone or emulator that is connected
-swift-multiplatform ios              # opens the Xcode project, for iPhone and Mac
+swift-multiplatform android run      # on the phone, Android TV or emulator that is connected
+swift-multiplatform ios              # opens the Xcode project, for iPhone, iPad, Mac and Apple TV
 swift-multiplatform linux run        # on Linux, or from a Mac on a Linux computer over ssh
 ```
 
@@ -47,7 +47,7 @@ ones seconds.
 | `ios` | Opens the Xcode project |
 | `check` | What this computer has and lacks |
 | `editor` | Adds the VS Code extension |
-| `device` | Picks where the app runs: an Android phone, an iPhone or iPad simulator, this Mac or a Linux computer |
+| `device` | Picks where the app runs: an Android phone, an iPhone, iPad or Apple TV simulator, this Mac or a Linux computer |
 | `run`, `logs` | Builds and starts the app there; shows what it prints |
 | `test` | Runs the app's tests on this computer, without a phone |
 | `rex` | Opens the app in [Rex](docs/REX.md): files, code, build, tests and log on one screen |
@@ -76,6 +76,9 @@ In the app's `Package.swift`, add `library("swift-multiplatform-http")` to `depe
 ```
 
 What a library needs on Android comes along by itself.
+
+**Video** needs newer Apple systems than a new app asks for. In `Package.swift` write `platforms: [.iOS("17.4"), .tvOS("17.4"), .macOS("14.4")]`, and in Xcode set the
+minimum of iOS and tvOS to 17.4. On Linux it also needs `apt install libmpv-dev`.
 
 ## License
 
