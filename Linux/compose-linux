@@ -163,12 +163,15 @@ skia() {
   ls "$SKIA_DIR"/out/*/libskia.a >/dev/null 2>&1 || die "Skia is not there ($SKIA_DIR). swift-multiplatform linux check says how to get it."
   # Without SDL everything but the window builds.
   export SDL_DIR=${SDL_DIR:-$HOME/dl/sdl/current}
+  # The library's Package.swift leaves them to us, so that an app can ask for a version of it.
+  export COMPOSE_SKIA_FLAGS=given
+  local flag; SKIA_FLAGS=(); while IFS= read -r flag; do SKIA_FLAGS+=("$flag"); done < <("$HERE/skia-flags.sh")
 }
 environment() { skia; OUT=$PACKAGE/$OUT_NAME; mkdir -p "$OUT"; }
 # $1: release or debug; then more flags. Sets BIN. SCRATCH keeps builds that differ in flags apart.
 compile() {
   local kind=$1; shift
-  local flags=(--product "$PRODUCT" -c "$kind" --scratch-path "$PACKAGE/.build/${SCRATCH:-linux}" "$@") log=$PACKAGE/.build/compose-linux.log
+  local flags=(--product "$PRODUCT" -c "$kind" --scratch-path "$PACKAGE/.build/${SCRATCH:-linux}" "${SKIA_FLAGS[@]}" "$@") log=$PACKAGE/.build/compose-linux.log
   say "Swift ($kind, $(uname -m))"
   mkdir -p "$PACKAGE/.build"
   if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then swift_errors "$log"; die "The build failed. Everything it said: $log"; fi
@@ -210,7 +213,7 @@ run_tests() {
   if [ -d "$tests" ]; then
     say "Tests"
     local log=$PACKAGE/.build/compose-linux-test.log; mkdir -p "$PACKAGE/.build"
-    if ! swift_ test --scratch-path "$PACKAGE/.build/linux-test" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
+    if ! swift_ test --scratch-path "$PACKAGE/.build/linux-test" "${SKIA_FLAGS[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then
       swift_errors "$log"; grep -E "Test Case .* failed|✘|Fatal error" "$log" | head -20 || true; die "The tests failed. Everything they said: $log"
     fi
     grep -E "Executed [0-9]+ tests?, |Test run with [1-9]" "$log" | tail -1 || true
