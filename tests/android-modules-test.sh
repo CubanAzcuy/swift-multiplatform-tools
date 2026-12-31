@@ -50,4 +50,10 @@ package app Android
 app itself app
 expect "no module may be called app" 1 "$(modules itself >/dev/null 2>&1 && echo 0 || echo 1)"
 
+# What a new app applies is what is written.
+P=$TOOLS_REPO/template/platform/android
+expect "template: settings applies the modules" 1 "$(grep -cF 'file("../../.build/android-modules.gradle.kts")' "$P/settings.gradle.kts")"
+expect "template: the app depends on them" 1 "$(grep -cF 'rootProject.file("../../.build/android-modules-app.gradle.kts")' "$P/app/build.gradle.kts")"
+expect "template: no lines of its own" 0 "$(cat "$P/settings.gradle.kts" "$P/app/build.gradle.kts" | grep -cE 'android-modules\.txt|childProjects' || true)"
+
 [ $failed = 0 ] && echo "All passed." || { echo "Some failed."; exit 1; }

@@ -19,4 +19,5 @@ android {
         }
     }
 }
-dependencies { rootProject.childProjects.values.filter { it.name != "app" }.forEach { implementation(project(it.path)) } }       // see settings.gradle.kts
+// The app depends on the Kotlin of its Swift packages: see settings.gradle.kts
+apply(from = rootProject.file("../../.build/android-modules-app.gradle.kts"))
