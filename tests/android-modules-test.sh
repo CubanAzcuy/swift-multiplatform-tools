@@ -63,7 +63,7 @@ expect "the package's name is Gradle's to fill in" 1 "$(grep -cF '":${projectDir
 expect "not twice" 1 "$(new fresh-kit camera)"
 app user fresh-kit; modules user
 expect "a build takes it" "$(printf '%s\t%s' fresh-kit-camera "$M")" "$(cat "$T/user/.build/android-modules.txt")"
-echo 'android { namespace = "org.kit.core" }' | tr '{}' '\n\n' >"$T/lib/Android/build.gradle.kts"
+printf 'android {\n    namespace = "org.kit.core"\n}\n' >"$T/lib/Android/build.gradle.kts"
 expect "beside a module" 0 "$(new lib le-scan)"
 expect "its namespace goes under that one's" 1 "$(grep -cF 'namespace = "org.kit.core.lescan"' "$T/lib/Android/le-scan/build.gradle.kts")"
 expect "--id" 0 "$(new lib radio --id org.other.radio)"

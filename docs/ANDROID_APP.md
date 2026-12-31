@@ -75,6 +75,26 @@ debugger a composable's parameters can still be read.
 Swift is built the same way as for `run`, so some variables are optimised away. To see more of them, build once with
 `SWIFT_FLAGS="-Xswiftc -Onone" swift-multiplatform android debug`. That rebuilds everything.
 
+## Kotlin of your own
+
+A Swift package can bring Kotlin: a Gradle library in its folder `Android`. Apps that use the package get it by
+themselves; there is nothing to add to their Gradle files.
+
+```sh
+swift-multiplatform android new-module camera     # in the package's folder; --id org.me.camera picks the namespace
+```
+
+That makes `Android/camera`, with `build.gradle.kts`, a manifest and `consumer-rules.pro`. Kotlin goes in
+`Android/camera/src/main/kotlin`. A package can have `Android/build.gradle.kts`, several folders `Android/<name>`, or both.
+The Gradle name is the package's folder, and `-<name>` for a module in a folder of its own: `my-package`, `my-package-camera`.
+One of them uses another with `implementation(project(":${projectDir.parentFile.parentFile.name}"))` for the one in `Android`.
+Every module of a package goes into every app that uses the package, also when the app uses only some of its Swift products.
+
+`build` writes `.build/android-modules.gradle.kts`, which `platform/android/settings.gradle.kts` applies, and
+`.build/android-modules-app.gradle.kts`, which `app/build.gradle.kts` applies. An app made before this has lines of its own
+that read `.build/android-modules.txt`; they still work. To move such an app over, replace them with those of
+[the template](../template/platform/android).
+
 ## What is in an app
 
 ```

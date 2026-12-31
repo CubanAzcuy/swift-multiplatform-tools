@@ -48,6 +48,7 @@ Xcode itself). `SMP_NO_FALLBACK_REFRESH=1` turns that off.
 | `android run`, `build`, `test`, `debug`, `logs`, `crash`, `profile`, `audit` | [Android](docs/ANDROID_APP.md) |
 | `linux run`, `build`, `test`, `shot`, `package`, `debug` | [Linux](docs/LINUX_APP.md) |
 | `ios` | Opens the Xcode project |
+| `android new-module camera` | In a package: a Gradle module for its [Kotlin](docs/ANDROID_APP.md#kotlin-of-your-own) |
 | `check` | What this computer has and lacks |
 | `editor` | Adds the VS Code extension |
 | `device` | Picks where the app runs: an Android phone, an iPhone, iPad or Apple TV simulator, this Mac or a Linux computer |
@@ -85,6 +86,12 @@ if something does, the libraries use it too, and if nothing does they use a smal
 
 **Video** needs newer Apple systems than a new app asks for. In `Package.swift` write `platforms: [.iOS("17.4"), .tvOS("17.4"), .macOS("14.4")]`, and in Xcode set the
 minimum of iOS and tvOS to 17.4. On Linux it also needs `apt install libmpv-dev`.
+
+## Tests
+
+```sh
+tests/android-modules-test.sh    # Kotlin modules of packages; needs no SDK and no phone
+```
 
 ## License
 
