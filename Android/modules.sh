@@ -42,3 +42,44 @@ gradle_modules() {
     echo "}"
   } >"$out-app.gradle.kts"
 }
+# A new Gradle module of the package here or above: Android/$TARGET, with its build file, manifest and rules for R8.
+# Its namespace: $ID, or one under that of the package's Android module or the app's id.
+new_module() {
+  [ -n "$TARGET" ] || die "Which? swift-multiplatform android new-module camera"
+  [[ $TARGET =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || die "Use lowercase letters, digits and -, such as camera"
+  case $TARGET in src|build) die "Android/$TARGET is Gradle's. Pick another name." ;; esac
+  local dir=$PWD base= namespace module
+  while [ ! -f "$dir/Package.swift" ]; do [ "$dir" != / ] || die "No Swift package here or above: no Package.swift."; dir=$(dirname "$dir"); done
+  # A Mac's disk would put it in an app's own Gradle folder, android.
+  ! ls "$dir" | grep -ix android | grep -qvx Android || die "$dir has a folder android already, spelled so. Modules go in Android: make them in a package of their own."
+  module=$dir/Android/$TARGET
+  [ ! -e "$module" ] || die "$module exists already."
+  namespace=$ID
+  if [ -z "$namespace" ]; then
+    [ ! -f "$dir/Android/build.gradle.kts" ] || base=$(sed -n 's/^ *namespace *= *"\([^"]*\)".*/\1/p' "$dir/Android/build.gradle.kts" | head -1)
+    [ -n "$base" ] || [ ! -f "$dir/compose.properties" ] || base=$(sed -n 's/^id=//p' "$dir/compose.properties" | head -1)
+    [ -n "$base" ] || base=com.example.$(basename "$dir" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')
+    namespace=$base.$(printf %s "$TARGET" | tr -d -)
+  fi
+  [[ $namespace =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || die "$namespace is not a valid namespace. Give one with --id com.example.camera"
+  mkdir -p "$module/src/main"
+  cat >"$module/build.gradle.kts" <<T
+plugins { id("com.android.library") }
+
+android {
+    namespace = "$namespace"
+    compileSdk = 37
+    defaultConfig { minSdk = 28; consumerProguardFiles("consumer-rules.pro") }
+}
+
+// For what Android/build.gradle.kts of this package holds:
+// dependencies { implementation(project(":\${projectDir.parentFile.parentFile.name}")) }
+T
+  cat >"$module/src/main/AndroidManifest.xml" <<T
+<!-- The permissions and components this module needs. Every app that uses the package gets them. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+</manifest>
+T
+  printf '# Swift calls these by name.\n-keep class %s.** { *; }\n' "$namespace" >"$module/consumer-rules.pro"
+  say "Made $module"; echo "  Kotlin goes in $module/src/main/kotlin"
+}

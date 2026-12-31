@@ -50,6 +50,30 @@ package app Android
 app itself app
 expect "no module may be called app" 1 "$(modules itself >/dev/null 2>&1 && echo 0 || echo 1)"
 
+# new-module, run as it is typed, from a folder inside the package.
+new() { (cd "$T/$1" && shift && "$TOOLS_REPO/Android/compose-android" new-module "$@" >/dev/null 2>&1) && echo 0 || echo 1; }
+package fresh-kit
+mkdir -p "$T/fresh-kit/Sources"
+expect "new-module" 0 "$(new fresh-kit/Sources camera)"
+M=$T/fresh-kit/Android/camera
+expect "it has a build file" 1 "$(grep -cF 'namespace = "com.example.freshkit.camera"' "$M/build.gradle.kts")"
+expect "a manifest" 1 "$(grep -c '^<manifest ' "$M/src/main/AndroidManifest.xml")"
+expect "and keeps its names from R8" 1 "$(grep -cxF -- '-keep class com.example.freshkit.camera.** { *; }' "$M/consumer-rules.pro")"
+expect "the package's name is Gradle's to fill in" 1 "$(grep -cF '":${projectDir.parentFile.parentFile.name}"' "$M/build.gradle.kts")"
+expect "not twice" 1 "$(new fresh-kit camera)"
+app user fresh-kit; modules user
+expect "a build takes it" "$(printf '%s\t%s' fresh-kit-camera "$M")" "$(cat "$T/user/.build/android-modules.txt")"
+echo 'android { namespace = "org.kit.core" }' | tr '{}' '\n\n' >"$T/lib/Android/build.gradle.kts"
+expect "beside a module" 0 "$(new lib le-scan)"
+expect "its namespace goes under that one's" 1 "$(grep -cF 'namespace = "org.kit.core.lescan"' "$T/lib/Android/le-scan/build.gradle.kts")"
+expect "--id" 0 "$(new lib radio --id org.other.radio)"
+expect "--id is the namespace" 1 "$(grep -cF 'namespace = "org.other.radio"' "$T/lib/Android/radio/build.gradle.kts")"
+expect "a name with a slash" 1 "$(new lib a/b)"
+expect "a name that is Gradle's" 1 "$(new lib src)"
+expect "an app's own android folder" 1 "$(new old camera)"
+mkdir -p "$T/nowhere"
+expect "no package" 1 "$(new nowhere camera)"
+
 # What a new app applies is what is written.
 P=$TOOLS_REPO/template/platform/android
 expect "template: settings applies the modules" 1 "$(grep -cF 'file("../../.build/android-modules.gradle.kts")' "$P/settings.gradle.kts")"

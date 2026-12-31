@@ -14,6 +14,7 @@ swift-multiplatform android <command>
 
   check              looks for everything a build needs, and says how to get what is missing
   new <folder>       makes a new app there    (--name "My App"  --id com.example.myapp)
+  new-module <name>  in a Swift package: a Gradle module for its Kotlin, Android/<name>   (--id <namespace>)
   build              builds the app in this folder
   run                builds it, installs it and starts it
   audit              size, 16 KB pages and Foundation in the app library; what takes the space
@@ -502,7 +503,7 @@ while [ $# -gt 0 ]; do case $1 in
 esac; done
 [ "$RELEASE$DEBUGGABLE" != 11 ] || die "A release build cannot be debuggable: leave out --release."
 case $COMMAND in
-  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; pick) pick_device; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device" ;; editor) editor ;; new) new ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
+  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; pick) pick_device; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device" ;; editor) editor ;; new) new ;; new-module) new_module ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
   debug-end) find_app; pick_device >&2; debug_stop ;; logs) find_app; logs ;; crash) find_app; crash ;;
   clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;
