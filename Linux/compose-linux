@@ -86,7 +86,8 @@ remote() {
   local skip=(--exclude .build --exclude .git --exclude .gradle --exclude jniLibs --exclude app/build --exclude host/build --exclude .DS_Store)
   "${ssh[@]}" "$DEVICE" "mkdir -p $all $base/tools" </dev/null
   rsync -az --delete "${skip[@]}" -e "$rsh" "$PLATFORMS/" "$DEVICE:$base/tools/"
-  list=$(ours)
+  # Without Foundation some libraries take more packages of ours (Tile), so those are copied too: which it is, is decided there.
+  list=$(COMPOSE_FOUNDATION=0 ours)
   while IFS= read -r dir; do
     [ -n "$dir" ] || continue
     name=$(basename "$dir"); [ ! -d "$dir/Sources/SwiftMultiplatformMacros" ] || name=swift-multiplatform
@@ -100,7 +101,7 @@ remote() {
     rsync -az --delete "${skip[@]}" -e "$rsh" "$ROOT/" "$DEVICE:$app/"
   fi
   renames=(-e "s|$app/|$ROOT/|g" ${renames[@]+"${renames[@]}"})
-  local command; command="cd '$app' && SWIFT_MULTIPLATFORM_LOCAL=$all SMP_NO_FALLBACK_REFRESH=1 SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") bash $base/tools/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
+  local command; command="cd '$app' && SWIFT_MULTIPLATFORM_LOCAL=$all SMP_NO_FALLBACK_REFRESH=1 SWIFT_FLAGS=$(printf %q "${SWIFT_FLAGS:-}") COMPOSE_FOUNDATION=$(printf %q "${COMPOSE_FOUNDATION:-}") bash $base/tools/Linux/compose-linux $1 --device local $(printf '%q ' "${@:2}")"
   local status=0
   if [ "$COMMAND" = debug ]; then
     [ ! -t 0 ] || ssh+=(-t)
@@ -168,12 +169,15 @@ skia() {
   local flag; SKIA_FLAGS=(); while IFS= read -r flag; do SKIA_FLAGS+=("$flag"); done < <("$HERE/skia-flags.sh")
 }
 environment() { skia; OUT=$PACKAGE/$OUT_NAME; mkdir -p "$OUT"; }
+# Before the first swift build: see choose_foundation.
+foundation() { choose_foundation linux "$(uname -m)-unknown-linux-gnu" "$PRODUCT"; }
 # $1: release or debug; then more flags. Sets BIN. SCRATCH keeps builds that differ in flags apart.
 compile() {
   local kind=$1; shift
   local flags=(--product "$PRODUCT" -c "$kind" --scratch-path "$PACKAGE/.build/${SCRATCH:-linux}" "${SKIA_FLAGS[@]}" "$@") log=$PACKAGE/.build/compose-linux.log
   say "Swift ($kind, $(uname -m))"
   mkdir -p "$PACKAGE/.build"
+  foundation
   if ! swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} >"$log" 2>&1; then swift_errors "$log"; die "The build failed. Everything it said: $log"; fi
   BIN=$(swift_ build "${flags[@]}" ${SWIFT_FLAGS:-} --show-bin-path 2>/dev/null | tail -1)/$PRODUCT
   [ -x "$BIN" ] || die "The build made no $PRODUCT. Is it an executable product in Package.swift?"
@@ -209,6 +213,8 @@ run() {
 }
 run_tests() {
   skia
+  # The app's tests with the app's Foundation; a library's own tests as its manifest has it.
+  [ -z "$PRODUCT" ] || foundation
   local tests=$PACKAGE/Tests; [ -d "$tests" ] || tests=$PACKAGE/tests         # Linux tells them apart
   if [ -d "$tests" ]; then
     say "Tests"

@@ -240,7 +240,15 @@ build() {
   refresh_fallback
   # Also before the packages are asked for: with it set the library does without swift-syntax.
   export SWIFT_MULTIPLATFORM_MACROS=$MACROS
-  abi; macros; gradle_modules
+  abi
+  # Swift's own libraries go into the app's the same way: --static-swift-stdlib would also reach the macros of the app's
+  # packages, which run on this computer and don't link with it.
+  local static
+  static=$(ls -d "$HOME/Library/org.swift.swiftpm/swift-sdks/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" \
+    "$HOME/.swiftpm/swift-sdks/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" 2>/dev/null | head -1 || true)
+  [ -n "$static" ] || die "Swift's static libraries for $ABI are not in the Swift SDK $SWIFT_SDK."
+  choose_foundation android "$TRIPLE-unknown-linux-android$MIN_SDK" "$PRODUCT" --sdk "$TOOLS/sysroot" --resource-dir "$static"
+  macros; gradle_modules
   local jni=$GRADLE/app/src/main/jniLibs so log=$PACKAGE/.build/compose-android.log
   mkdir -p "$PACKAGE/.build" "$jni/$ABI"; say "Swift ($ABI)"
   # Exclusivity checks and the regex module are left out: together 1.5 MB, and speed in every property access.
@@ -250,12 +258,6 @@ build() {
   # Only apps with FoundationNetworking take anything from these three; Swift's SDK forgets them. And a missing function
   # has to stop the build, not the app. In a toolset, not -Xlinker: that reaches the tools a build plugin runs on this
   # computer too, whose linker knows none of it.
-  # Swift's own libraries go into the app's the same way: --static-swift-stdlib would also reach the macros of the app's
-  # packages, which run on this computer and don't link with it.
-  local static
-  static=$(ls -d "$HOME/Library/org.swift.swiftpm/swift-sdks/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" \
-    "$HOME/.swiftpm/swift-sdks/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" 2>/dev/null | head -1 || true)
-  [ -n "$static" ] || die "Swift's static libraries for $ABI are not in the Swift SDK $SWIFT_SDK."
   dependency_flags
   icu_data
   # What a toolset gives goes to swiftc as it is, so a package's "-Xswiftc" falls away.

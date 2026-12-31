@@ -17,6 +17,25 @@ tool() {
   if [ -n "$SWIFTLY" ]; then (cd "${PACKAGE:-$HERE}" && "$SWIFTLY" run which "$1" "+$SWIFT_VERSION") 2>/dev/null || die "$1 is not in Swift $SWIFT_VERSION."
   else command -v "$1" || die "$1 was not found."; fi
 }
+# Foundation or our small replacement, on Android, Linux and the web: COMPOSE_FOUNDATION=1 when anything in the app imports Foundation
+# there, else 0, and our manifests read it. Nobody has to set it, foundation-scan.py asks the compiler; set by hand, or in
+# compose.properties, it forces one. Call it before the packages are asked for. $1: android, linux or web, $2: the triple,
+# $3: the app's product; what follows goes to the scan (--sdk, --resource-dir).
+choose_foundation() {
+  [ -z "${FOUNDATION_CHOSEN:-}" ] || return 0
+  local forced=${COMPOSE_FOUNDATION:-} answer swiftc start=$SECONDS platform=$1 triple=$2 product=$3; shift 3
+  FOUNDATION_CHOSEN=1
+  [ -n "$forced" ] || forced=$(property COMPOSE_FOUNDATION)
+  if [ -n "$forced" ]; then export COMPOSE_FOUNDATION=$forced; say "Foundation: COMPOSE_FOUNDATION=$forced, as told"; return; fi
+  command -v python3 >/dev/null || { export COMPOSE_FOUNDATION=1; say "Foundation: yes (python3, which looks for who needs it, was not found)"; return; }
+  swiftc=$(tool swiftc)
+  answer=$(python3 -I "$PLATFORMS/foundation-scan.py" --package "$PACKAGE" --product "$product" --platform "$platform" --triple "$triple" \
+    --swiftc "$swiftc" ${SWIFTLY:+--swiftly "$SWIFTLY" --toolchain "$SWIFT_VERSION"} --cache "$PACKAGE/.build/foundation-$platform.json" "$@") ||
+    die "Could not find out whether the app needs Foundation. Set COMPOSE_FOUNDATION=1 or 0 in compose.properties."
+  export COMPOSE_FOUNDATION=${answer%% *}
+  if [ "$COMPOSE_FOUNDATION" = 1 ]; then say "Foundation: yes, ${answer#1 } ($((SECONDS - start)) s)"
+  else say "Foundation: no, nothing in the app asks for it ($((SECONDS - start)) s)"; fi
+}
 # The errors of a Swift build's log, without colours, so an editor can jump to them.
 swift_errors() { sed $'s/\x1b\\[[0-9;]*m//g' "$1" | grep -E '^/.*: error:|^error:' | sort -u | head -40 || true; }
 property() { sed -n "s/^$1=//p" "$ROOT/compose.properties" | head -1; }
@@ -42,9 +61,9 @@ newer_manifest() {
   return 1
 }
 # The folders of the packages the app is made of, one a line, as Swift Package Manager has them: checkouts from GitHub, or folders on this
-# computer when SWIFT_MULTIPLATFORM_LOCAL is set. Asked again when a manifest, the platform or that variable changed.
+# computer when SWIFT_MULTIPLATFORM_LOCAL is set. Asked again when a manifest, the platform, that variable or COMPOSE_FOUNDATION changed.
 packages() {
-  local list=$PACKAGE/.build/packages-$COMPOSE_PLATFORM.txt key="# ${SWIFT_MULTIPLATFORM_LOCAL:-GitHub}" json
+  local list=$PACKAGE/.build/packages-$COMPOSE_PLATFORM.txt key="# ${SWIFT_MULTIPLATFORM_LOCAL:-GitHub} ${COMPOSE_FOUNDATION:-}" json
   if [ ! -s "$list" ] || [ "$(head -1 "$list")" != "$key" ] || [ "$PACKAGE/Package.resolved" -nt "$list" ] || newer_manifest "$list"; then
     mkdir -p "$PACKAGE/.build"
     json=$(swift_ package show-dependencies --format json 2>"$list.log") || { grep -E 'error|fatal' "$list.log" | head -5 >&2; die "Swift Package Manager could not get the app's packages. Everything it said: $list.log
