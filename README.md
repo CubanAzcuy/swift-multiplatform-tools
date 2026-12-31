@@ -80,6 +80,9 @@ In the app's `Package.swift`, add `library("swift-multiplatform-http")` to `depe
 
 What a library needs on Android comes along by itself.
 
+**Foundation** is big on Android, Linux and the web (on Android it brings 36 MB of data). The build looks whether anything in the app imports it there:
+if something does, the libraries use it too, and if nothing does they use a small replacement. There is nothing to set; the build says which it took and why.
+
 **Video** needs newer Apple systems than a new app asks for. In `Package.swift` write `platforms: [.iOS("17.4"), .tvOS("17.4"), .macOS("14.4")]`, and in Xcode set the
 minimum of iOS and tvOS to 17.4. On Linux it also needs `apt install libmpv-dev`.
 
