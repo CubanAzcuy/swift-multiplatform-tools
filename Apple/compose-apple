@@ -21,6 +21,7 @@ build() {
   local to="id=$DEVICE" sign=() log=$ROOT/.build/xcode-build.txt
   # Signed for this Mac only: no Apple account needed.
   [ "$DEVICE" != mac ] || { to="platform=macOS,variant=Mac Catalyst"; sign=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=); }
+  refresh_fallback
   mkdir -p "$ROOT/.build"; say "Building for $(devices | awk -F'\t' -v d="$DEVICE" '$1==d{print $2}')"
   if ! COMPOSE_PLATFORM=apple xcodebuild build -project "$PROJECT" -scheme "$PRODUCT" -destination "$to" -derivedDataPath "$DATA" \
       -skipMacroValidation -skipPackagePluginValidation -quiet ${sign[@]+"${sign[@]}"} >"$log" 2>&1; then

@@ -237,6 +237,7 @@ gradle_modules() {
 }
 json_strings() { local a sep=; for a; do a=${a//\\/\\\\}; printf '%s"%s"' "$sep" "${a//\"/\\\"}"; sep=,; done; }
 build() {
+  refresh_fallback
   # Also before the packages are asked for: with it set the library does without swift-syntax.
   export SWIFT_MULTIPLATFORM_MACROS=$MACROS
   abi; macros; gradle_modules

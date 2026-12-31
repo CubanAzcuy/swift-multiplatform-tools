@@ -38,6 +38,9 @@ swift-multiplatform linux run        # on Linux, or from a Mac on a Linux comput
 The app is a Swift package. All screens are in `source/`, shared by every platform; `platform/` has each platform's own project. The first build takes some minutes, later
 ones seconds.
 
+An app that has `tools/swift/screen-fallback/refresh` gets it run before each Android, Apple and Linux build made by this command (not by
+Xcode itself). `SMP_NO_FALLBACK_REFRESH=1` turns that off.
+
 | Command | Does |
 |---|---|
 | `new <folder>` | Makes an app |

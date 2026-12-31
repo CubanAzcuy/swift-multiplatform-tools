@@ -25,6 +25,16 @@ app_root() {
   ROOT=$PWD
   while [ ! -f "$ROOT/compose.properties" ]; do [ "$ROOT" = / ] && return 1; ROOT=$(dirname "$ROOT"); done
 }
+# An app with screen fallbacks lists the replaced files in its Package.swift; its own tool brings that list up to date before a build.
+# Nothing happens in an app without the tool, or with SMP_NO_FALLBACK_REFRESH=1. Quiet unless it fails. $ROOT: the app.
+refresh_fallback() {
+  local tool=$ROOT/tools/swift/screen-fallback/refresh package=$ROOT said
+  [ -x "$tool" ] && [ "${SMP_NO_FALLBACK_REFRESH:-}" != 1 ] || return 0
+  [ ! -f "$ROOT/compose.properties" ] || package=$ROOT/$(property package)
+  # The tool calls plain swift, which a shell from ssh may not have on its PATH.
+  said=$(cd "$package" && { command -v swift >/dev/null || [ -z "$SWIFTLY" ] || PATH=$PATH:$(dirname "$SWIFTLY"); } && "$tool" "$package" 2>&1) ||
+    { printf '%s\n' "$said" >&2; die "$tool failed. SMP_NO_FALLBACK_REFRESH=1 builds without it."; }
+}
 # Whether the app's manifest, or that of a package in the list $1, is newer than the list or gone.
 newer_manifest() {
   local p; [ ! "$PACKAGE/Package.swift" -nt "$1" ] || return 0
