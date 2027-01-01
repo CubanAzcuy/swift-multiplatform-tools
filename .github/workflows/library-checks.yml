@@ -69,9 +69,10 @@ jobs:
           done < <(cat "$list" 2>/dev/null)
           exit $bad
 
-  macos:
-    name: Tests on macOS
-    if: inputs.macos
+  # One job for both: GitHub does not always have a Mac for a job, and each job waits for its own.
+  apple:
+    name: macOS and iOS
+    if: inputs.macos || inputs.ios
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -82,22 +83,15 @@ jobs:
         with:
           persist-credentials: false
       - run: swift --version
-      - run: swift test -j 3
-      - if: inputs.more-tests != ''
+      - name: Tests on macOS
+        if: inputs.macos
+        run: swift test -j 3
+      - name: Test the other package
+        if: inputs.macos && inputs.more-tests != ''
         run: cd "$MORE_TESTS" && swift test -j 3
-
-  ios:
-    name: Build for iOS
-    if: inputs.ios
-    runs-on: xcode-27
-    timeout-minutes: 60
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build
+      - name: Build for iOS
+        # Also after failed tests, so that one run says both.
+        if: ${{ !cancelled() && inputs.ios }}
         run: |
           # The scheme that builds all of a package: <name>-Package where there are several, else the only one.
           scheme=$(xcodebuild -list -json | python3 -c 'import json,sys; t=sys.stdin.read(); s=json.loads(t[t.index("{"):])["workspace"]["schemes"]; print(next((x for x in s if x.endswith("-Package")), s[0]))')
