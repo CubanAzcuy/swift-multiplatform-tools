@@ -121,6 +121,7 @@ jobs:
           repository: CubanAzcuy/swift-multiplatform-tools
           path: swift-multiplatform-tools
           persist-credentials: false
+      - run: swift-multiplatform-tools/Linux/get-swift.sh
       # What `swift-multiplatform linux check` asks for to build.
       - name: Install system packages
         run: |
@@ -165,6 +166,7 @@ jobs:
           for repo in swift-multiplatform-tools $NEIGHBOURS; do
             [ -d "$repo" ] || git clone --depth 1 "https://github.com/CubanAzcuy/$repo.git"
           done
+      - run: swift-multiplatform-tools/Linux/get-swift.sh
       - run: swift-multiplatform-tools/setup --yes
       - name: Build the template app with the library
         run: |
