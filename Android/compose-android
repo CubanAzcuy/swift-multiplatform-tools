@@ -124,7 +124,7 @@ editor() {
   # Its name before it was Swift Multiplatform: both together would show every button twice.
   ! "$code" --list-extensions 2>/dev/null | grep -qx metalcompose.compose-android || "$code" --uninstall-extension metalcompose.compose-android >/dev/null 2>&1 || true
   "$code" --install-extension "$CACHE/editor.vsix" --force >/dev/null 2>&1 || die "VS Code did not take the extension: $CACHE/editor.vsix"
-  ! app_root || editor_settings "$ROOT"
+  ! app_root || editor_settings "$ROOT" android
   say "Added. In a window that is already open: Cmd-Shift-P > Reload Window."
 }
 choose() {

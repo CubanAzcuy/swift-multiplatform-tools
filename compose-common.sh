@@ -90,14 +90,36 @@ biggest() {
       size[m]+=$2 } END { for (m in size) printf "%d %s\n", size[m], m }' "$1" | sort -rn | head -6 |
     while read -r bytes module; do printf '    %8s  %s\n' "$(mb "$bytes")" "$module"; done
 }
-# The editor's settings with this computer's paths, which git leaves out. $1: the app. What is there stays, but for what is missing.
+# Text that goes into the replacement of a sed "s|…|…|".
+esc() { printf '%s' "$1" | sed -e 's/[&|\\]/\\&/g'; }
+# The editor's settings of a new app, for $1 (android or linux), with this computer's paths, into the folder $2.
+editor_defaults() {
+  if [ "$1" = android ]; then
+    local f
+    for f in .vscode/settings.json .sourcekit-lsp/config.json; do
+      sed -e "s|__MACROS__|$(esc "$CACHES/compose-android/SwiftMultiplatformMacros")|g" -e "s|__SDK__|$SWIFT_SDK|g" "$PLATFORMS/template/$f" >"$2/$(basename "$f")"
+    done
+    return
+  fi
+  # On Linux the editor builds for the computer itself, and compiles the @Composable plugin as any package's macro.
+  local env='"COMPOSE_PLATFORM": "linux"' skia=${SKIA_DIR:-$HOME/dl/skia/current} sdl=${SDL_DIR:-$HOME/dl/sdl/current}
+  ! ls "$skia"/out/*/libskia.a >/dev/null 2>&1 || env="$env, \"SKIA_DIR\": \"$skia\""
+  [ ! -f "$sdl/lib/libSDL3.a" ] || env="$env, \"SDL_DIR\": \"$sdl\""
+  printf '{\n  "swift.swiftEnvironmentVariables": { %s }\n}\n' "$env" >"$2/settings.json"
+  printf '{\n  "swiftPM": { "scratchPath": ".build/editor" }\n}\n' >"$2/config.json"
+}
+# Writes the editor's settings of the app $1, for $2 (android or linux). A file that is there keeps all it says: only keys
+# it does not have are added.
 editor_settings() {
-  local f; mkdir -p "$1/.vscode" "$1/.sourcekit-lsp"
+  local f ours
+  mkdir -p "$1/.vscode" "$1/.sourcekit-lsp"
+  ours=$(mktemp -d "${TMPDIR:-/tmp}/compose-editor.XXXXXX"); editor_defaults "$2" "$ours"
   for f in .vscode/settings.json .sourcekit-lsp/config.json; do
-    [ -f "$1/$f" ] || sed -e "s|__MACROS__|$CACHES/compose-android/SwiftMultiplatformMacros|g" -e "s|__SDK__|$SWIFT_SDK|g" "$PLATFORMS/template/$f" >"$1/$f"
+    if command -v python3 >/dev/null; then python3 -I "$PLATFORMS/editor-settings.py" "$1/$f" "$ours/$(basename "$f")"
+    elif [ ! -f "$1/$f" ]; then cp "$ours/$(basename "$f")" "$1/$f"
+    else say "Left as it is, adding to it needs python3: $1/$f"; fi
   done
-  f=$1/.vscode/settings.json
-  grep -q COMPOSE_PLATFORM "$f" || { sed 's|\("SWIFT_MULTIPLATFORM_MACROS": "[^"]*"\)|\1, "COMPOSE_PLATFORM": "android"|' "$f" >"$f.new" && mv "$f.new" "$f"; }
+  rm -rf "$ours"
 }
 # Makes a new app in $TARGET, named $NAME with the id $ID: modules for all platforms, and the native projects in platform/.
 new_app() {
@@ -108,7 +130,6 @@ new_app() {
   local name=${NAME:-$folder} id=${ID:-com.example.$(echo "$product" | tr 'A-Z' 'a-z')}
   [[ $id =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]] || die "$id is not a valid app id. Use lowercase words with dots, such as com.example.myapp"
   mkdir -p "$TARGET"; cp -R "$PLATFORMS/template/." "$TARGET/"; TARGET=$(cd "$TARGET" && pwd)
-  esc() { printf '%s' "$1" | sed -e 's/[&|\\]/\\&/g'; }
   find "$TARGET" -type f ! -name '*.jar' -print0 | while IFS= read -r -d '' f; do
     local shown=$name
     case $f in
