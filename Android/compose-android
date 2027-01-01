@@ -262,7 +262,8 @@ build() {
   sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E '^/.*: warning:' | grep -v "/Sources/SwiftMultiplatform" | sort -u | head -20 || true
   so=$(swift_ build "${flags[@]}" --show-bin-path 2>/dev/null | tail -1)/lib$PRODUCT.so
   [ -f "$so" ] || die "The Swift build made no lib$PRODUCT.so. Is \"$PRODUCT\" a dynamic library product in Package.swift?"
-  "$TOOLS/bin/llvm-nm" -D --defined-only "$so" | grep -q Java_dev_swiftmultiplatform || die "Android could not call into lib$PRODUCT.so: nothing in it is public."
+  # Not grep -q: it leaves at the first match, llvm-nm then fails on the closed pipe, and with pipefail so does the whole line.
+  "$TOOLS/bin/llvm-nm" -D --defined-only "$so" | grep Java_dev_swiftmultiplatform >/dev/null || die "Android could not call into lib$PRODUCT.so: nothing in it is public."
   mkdir -p "$PACKAGE/.build/symbols/$ABI"; cp "$so" "$PACKAGE/.build/symbols/$ABI/libComposeApp.so"
   find "$jni" -name '*.so' -delete
   "$TOOLS/bin/llvm-strip" --strip-all -o "$jni/$ABI/libComposeApp.so" "$so"
