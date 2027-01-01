@@ -51,8 +51,13 @@ The tests are made at 480 dpi; `DPI=320` says another density.
 `Package.swift` names them in its Android case, with what they use:
 
 ```swift
-package.targets.append(.testTarget(name: "AndroidScreenTests", dependencies: ["FeatureSearchImpl", ui, runtime],
-                                   path: "tests/screens-android"))
+package.targets.append(
+    .testTarget(
+        name: "AndroidScreenTests",
+        dependencies: ["FeatureSearchImpl", ui, runtime],
+        path: "tests/screens-android"
+    )
+)
 ```
 
 Another folder: `androidTests=` in `compose.properties`. Tests are found in the files themselves: XCTest's assertions and

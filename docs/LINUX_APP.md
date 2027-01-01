@@ -53,8 +53,12 @@ perf needs the system's permission: `sudo sysctl kernel.perf_event_paranoid=1`.
 
 ```swift
 // platform/linux/main.swift
-ComposeLinux.main(title: "My App", icon: "assets/icon.png", state: WindowState(size: CGSize(width: 900, height: 600)),
-                  screens: [("app", { App() })])
+ComposeLinux.main(
+    title: "My App",
+    icon: "assets/icon.png",
+    state: WindowState(size: CGSize(width: 900, height: 600)),
+    screens: [("app", { App() })]
+)
 ```
 
 Started without arguments, the app opens its window on the first screen. The screens listed there are what `shot`, `test`,
