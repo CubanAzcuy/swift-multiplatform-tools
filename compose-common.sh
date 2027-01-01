@@ -121,6 +121,33 @@ editor_settings() {
   done
   rm -rf "$ours"
 }
+# The VS Code extension as a .vsix at $1 (a whole path). $2: where swift-multiplatform is, for the extension to call; without it,
+# the one on the PATH.
+pack_extension() {
+  local stage=$1.stage
+  rm -rf "$stage" "$1"; cp -R "$PLATFORMS/Android/vscode" "$stage"; cp "$PLATFORMS/LICENSE" "$stage/extension/LICENSE.txt"
+  [ -z "${2:-}" ] || printf '{ "tool": "%s" }\n' "$2" >"$stage/extension/tool.json"
+  if command -v zip >/dev/null; then (cd "$stage" && zip -qr "$1" .)
+  elif command -v python3 >/dev/null; then (cd "$stage" && python3 -I -m zipfile -c "$1" '[Content_Types].xml' extension.vsixmanifest extension)
+  else die "Packing the extension needs zip or python3."; fi
+  rm -rf "$stage"
+}
+# `editor`, of compose-android and compose-linux: installs the extension, and writes the settings of the app in this folder
+# for $1 (android or linux).
+editor_install() {
+  local code; code=$(command -v code || true)
+  local at
+  for at in "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" /usr/share/code/bin/code /snap/bin/code; do
+    [ -n "$code" ] || [ ! -x "$at" ] || code=$at
+  done
+  [ -n "$code" ] || die "VS Code was not found."
+  mkdir -p "$CACHE"; pack_extension "$CACHE/editor.vsix" "$PLATFORMS/swift-multiplatform"
+  # Its name before it was Swift Multiplatform: both together would show every button twice.
+  ! "$code" --list-extensions 2>/dev/null | grep -qx metalcompose.compose-android || "$code" --uninstall-extension metalcompose.compose-android >/dev/null 2>&1 || true
+  "$code" --install-extension "$CACHE/editor.vsix" --force >/dev/null 2>&1 || die "VS Code did not take the extension: $CACHE/editor.vsix"
+  ! app_root || editor_settings "$ROOT" "$1"
+  say "Added. In a window that is already open: Cmd-Shift-P > Reload Window."
+}
 # Makes a new app in $TARGET, named $NAME with the id $ID: modules for all platforms, and the native projects in platform/.
 new_app() {
   [ -n "$TARGET" ] || die "Where? $(basename "$0") new MyApp"

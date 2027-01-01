@@ -27,6 +27,7 @@ swift-multiplatform linux <command>
   debug [screen]     a debug build in lldb      (--break App.swift:12, as often as needed)
   package            a folder and a .tar.gz that run without Swift installed
   clean              deletes this app's Linux build files
+  editor             adds Swift Multiplatform to VS Code here, and writes this app's editor settings for Linux
 
   --device <name>    which computer, just this once
   --debug            build without optimising
@@ -66,7 +67,8 @@ devices() {
 }
 choose() {
   [ -n "$TARGET" ] || { devices; return; }
-  SSH_CONFIG=${SSH_CONFIG:-$HOME/.ssh/config}
+  # The ssh config given before holds until another is given.
+  pick_device quiet
   if [ "$TARGET" != local ]; then
     [ -f "$SSH_CONFIG" ] || die "No ssh config at $SSH_CONFIG. Give one with --ssh-config."
     ssh_hosts "$SSH_CONFIG" | grep -qxF "$TARGET" || die "$TARGET is not a host in $SSH_CONFIG."
@@ -328,7 +330,7 @@ while [ $# -gt 0 ]; do case $1 in
   -*) die "Unknown option $1" ;; *) ARGS+=("$1"); TARGET=$1; shift ;;
 esac; done
 case $COMMAND in
-  new) new ;; devices) devices ;; device) choose ;;
+  new) new ;; devices) devices ;; device) choose ;; editor) editor_install linux ;;
   check|build|test|run|shot|audit|profile|debug|package|clean)
     pick_device
     ROOT=; PACKAGE=

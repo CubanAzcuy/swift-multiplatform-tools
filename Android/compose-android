@@ -116,17 +116,6 @@ devices() {
   done
   [ $JSON = 0 ] || echo "[$list]"
 }
-editor() {
-  local code; code=$(command -v code || true); [ -n "$code" ] || code="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
-  [ -x "$code" ] || die "VS Code was not found."
-  mkdir -p "$CACHE"; rm -rf "$CACHE/editor.vsix" "$CACHE/vscode"; cp -R "$HERE/vscode" "$CACHE/vscode"
-  printf '{ "tool": "%s" }\n' "$PLATFORMS/swift-multiplatform" >"$CACHE/vscode/extension/tool.json"; (cd "$CACHE/vscode" && zip -qr "$CACHE/editor.vsix" .)
-  # Its name before it was Swift Multiplatform: both together would show every button twice.
-  ! "$code" --list-extensions 2>/dev/null | grep -qx metalcompose.compose-android || "$code" --uninstall-extension metalcompose.compose-android >/dev/null 2>&1 || true
-  "$code" --install-extension "$CACHE/editor.vsix" --force >/dev/null 2>&1 || die "VS Code did not take the extension: $CACHE/editor.vsix"
-  ! app_root || editor_settings "$ROOT" android
-  say "Added. In a window that is already open: Cmd-Shift-P > Reload Window."
-}
 choose() {
   local all d n=0 answer; all=$(connected)
   if [ -n "$TARGET" ]; then
@@ -561,7 +550,7 @@ while [ $# -gt 0 ]; do case $1 in
 esac; done
 [ "$RELEASE$DEBUGGABLE" != 11 ] || die "A release build cannot be debuggable: leave out --release."
 case $COMMAND in
-  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; pick) pick_device; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device" ;; editor) editor ;; new) new ;; new-module) new_module ;; build) find_app; build ;; run) find_app; run ;; test) find_app; run_tests ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
+  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; pick) pick_device; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device" ;; editor) editor_install android ;; new) new ;; new-module) new_module ;; build) find_app; build ;; run) find_app; run ;; test) find_app; run_tests ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
   debug-end) find_app; pick_device >&2; debug_stop ;; logs) find_app; logs ;; crash) find_app; crash ;;
   clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;
