@@ -17,7 +17,7 @@ swift-multiplatform android <command>
   new-module <name>  in a Swift package: a Gradle module for its Kotlin, Android/<name>   (--id <namespace>)
   build              builds the app in this folder
   run                builds it, installs it and starts it
-  test [Class...]    runs the app's tests in tests/screens-android on the phone; pictures that differ come back (--record)
+  test [Class]       runs the app's tests in tests/screens-android on the phone; pictures that differ come back (--record)
   audit              size, 16 KB pages and Foundation in the app library; what takes the space
   device [serial]    picks the phone to use from now on, when more than one is connected
   devices [--json]   lists them (also: device --json)
