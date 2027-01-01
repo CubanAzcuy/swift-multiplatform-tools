@@ -1,0 +1,189 @@
+# The checks of a library repo, which its own .github/workflows/checks.yml calls and switches on one by one.
+# Everything runs from the caller's checkout; the tools come from here.
+name: Library checks
+
+on:
+  workflow_call:
+    inputs:
+      headers:
+        description: Every source file has a license header or is listed in .github/original-files.txt
+        type: boolean
+        default: false
+      macos:
+        description: swift test on macOS
+        type: boolean
+        default: false
+      ios:
+        description: Build for iOS
+        type: boolean
+        default: false
+      linux:
+        description: Tests on Linux
+        type: boolean
+        default: false
+      android:
+        description: Build the template app with this library in it, for Android
+        type: boolean
+        default: false
+      apt:
+        description: Linux packages this library needs beyond the core's
+        type: string
+        default: ""
+      products:
+        description: The library products the Android app takes
+        type: string
+        default: ""
+      neighbours:
+        description: Our repos the Android build needs beside this one and swift-multiplatform-tools
+        type: string
+        default: "swift-multiplatform swift-multiplatform-android"
+      more-tests:
+        description: A folder with a package of its own whose tests run too
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  headers:
+    name: License headers
+    if: inputs.headers
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check license headers
+        run: |
+          list=.github/original-files.txt
+          bad=0
+          while IFS= read -r f; do
+            case $(head -c 1600 "$f") in *"SPDX-License-Identifier: Apache-2.0"* | *"Licensed under the Apache License"*) continue ;; esac
+            ! grep -qxF "$f" "$list" 2>/dev/null || continue
+            echo "No license header: $f (a translated file needs its header; our own goes in $list)"; bad=1
+          done < <(git ls-files -- 'Sources/*.swift' 'Sources/*.kt' 'Android/*.kt' 'Android/*.java' 'android/*.kt' 'android/*.java')
+          while IFS= read -r f; do
+            case $f in "" | "#"*) ;; *) [ -f "$f" ] || { echo "$list names a file that is not there: $f"; bad=1; } ;; esac
+          done < <(cat "$list" 2>/dev/null)
+          exit $bad
+
+  macos:
+    name: Tests on macOS
+    if: inputs.macos
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      MORE_TESTS: ${{ inputs.more-tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift test -j 3
+      - if: inputs.more-tests != ''
+        run: cd "$MORE_TESTS" && swift test -j 3
+
+  ios:
+    name: Build for iOS
+    if: inputs.ios
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          # The scheme that builds all of a package: <name>-Package where there are several, else the only one.
+          scheme=$(xcodebuild -list -json | python3 -c 'import json,sys; t=sys.stdin.read(); s=json.loads(t[t.index("{"):])["workspace"]["schemes"]; print(next((x for x in s if x.endswith("-Package")), s[0]))')
+          xcodebuild -scheme "$scheme" -destination 'generic/platform=iOS' -skipMacroValidation -skipPackagePluginValidation -quiet build
+
+  linux:
+    name: Tests on Linux
+    if: inputs.linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      APT: ${{ inputs.apt }}
+      MORE_TESTS: ${{ inputs.more-tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: library
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: CubanAzcuy/swift-multiplatform-tools
+          path: swift-multiplatform-tools
+          persist-credentials: false
+      # What `swift-multiplatform linux check` asks for to build.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config unzip fonts-noto-core libfontconfig-dev libfreetype-dev libssl-dev libcurl4-openssl-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libsqlite3-dev \
+            libegl-dev libgles-dev libgl-dev libdbus-1-dev libibus-1.0-dev libudev-dev libdecor-0-dev $APT
+      # Each script checks the SHA-256 of what it downloads.
+      - name: Get Skia and SDL
+        run: |
+          swift-multiplatform-tools/Linux/get-skia.sh
+          swift-multiplatform-tools/Linux/get-sdl.sh
+      - name: Test
+        working-directory: library
+        run: ../swift-multiplatform-tools/swift-multiplatform linux test
+      - if: inputs.more-tests != ''
+        name: Test the other package
+        run: cd "library/$MORE_TESTS" && swift test
+      - name: The test log, if they failed
+        if: failure()
+        run: tail -n 200 library/.build/compose-linux-test.log || true
+
+  android:
+    name: Build for Android
+    if: inputs.android
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      SWIFT_MULTIPLATFORM_LOCAL: ${{ github.workspace }}
+      # The NDK the library is developed with.
+      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/30.0.16248370
+      NEIGHBOURS: ${{ inputs.neighbours }}
+      PRODUCTS: ${{ inputs.products }}
+      REPO: ${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.event.repository.name }}
+          persist-credentials: false
+      - name: The repos beside it
+        run: |
+          for repo in swift-multiplatform-tools $NEIGHBOURS; do
+            [ -d "$repo" ] || git clone --depth 1 "https://github.com/CubanAzcuy/$repo.git"
+          done
+      - run: swift-multiplatform-tools/setup --yes
+      - name: Build the template app with the library
+        run: |
+          swift-multiplatform-tools/swift-multiplatform android new "$RUNNER_TEMP/CheckApp"
+          cd "$RUNNER_TEMP/CheckApp"
+          python3 - <<'PY'
+          import os
+          repo, products = os.environ["REPO"], os.environ["PRODUCTS"].split()
+          text = open("Package.swift").read()
+          def add(after, what):
+              global text
+              assert text.count(after) == 1, "the template's Package.swift changed: " + after
+              text = text.replace(after, after + what)
+          if products:
+              add('dependencies: [library("swift-multiplatform")', ', library("%s")' % repo)
+              add('"source/app", ["Core", "AppData", "FeatureHome", ui', "".join(', .product(name: "%s", package: "%s")' % (p, repo) for p in products))
+          open("Package.swift", "w").write(text)
+          PY
+          "$GITHUB_WORKSPACE/swift-multiplatform-tools/swift-multiplatform" android build
+      - name: The build log, if it failed
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP"/CheckApp/.build/compose-android.log* || true
