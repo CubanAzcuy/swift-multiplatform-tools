@@ -15,7 +15,7 @@ package() {
 # app <folder> <packages>: the app and the list of what it is made of.
 app() {
   local a=$T/$1 p; shift; mkdir -p "$a/.build"; : >"$a/Package.swift"
-  { echo "# GitHub"; for p in "$@"; do echo "$T/$p"; done; } >"$a/.build/packages-android.txt"
+  { echo "# GitHub "; for p in "$@"; do echo "$T/$p"; done; } >"$a/.build/packages-android.txt"   # the key compose-common.sh writes: source, then the Foundation choice (none here)
 }
 modules() { ( unset SWIFT_MULTIPLATFORM_LOCAL; HERE=$TOOLS_REPO/Android; . "$HERE/../compose-common.sh"; . "$HERE/modules.sh"
   COMPOSE_PLATFORM=android; PACKAGE=$T/$1; gradle_modules ); }
