@@ -88,4 +88,14 @@ linux device box --ssh-config "$T/ssh_config" >/dev/null
 expect "the next pick" 0 "$(linux device other >/dev/null 2>&1 && echo 0 || echo 1)"
 expect "which is kept" "$(printf '%s\tssh\tpicked' other)" "$(linux devices | grep -w other)"
 
+# The .vsix for others: built into a folder, nothing installed and nothing of this computer in it.
+"$TOOLS_REPO/pack-extension" "$T/release out" >/dev/null
+V=$(ls "$T/release out"/swift-multiplatform-*.vsix)
+inside() { python3 -I -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$V"; }
+expect "the manifest" 1 "$(inside | grep -cxF extension.vsixmanifest)"
+expect "the program" 1 "$(inside | grep -cxF extension/extension.js)"
+expect "the licence" 1 "$(inside | grep -cxF extension/LICENSE.txt)"
+expect "no path of this computer" 0 "$(inside | grep -c tool.json || true)"
+expect "one version in both manifests" 1 "$(grep -cF "Version=\"$(basename "$V" .vsix | sed 's/.*-//')\" Publisher" "$TOOLS_REPO/Android/vscode/extension.vsixmanifest")"
+
 exit $failed

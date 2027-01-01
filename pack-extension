@@ -1,0 +1,11 @@
+#!/bin/bash
+# pack-extension [folder]: packs the VS Code extension as swift-multiplatform-<version>.vsix into the folder (release/ here).
+# It publishes nothing. Install it with: code --install-extension <file>
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)/Android
+. "$HERE/../compose-common.sh"
+OUT=${1:-$PLATFORMS/release}
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+VERSION=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$HERE/vscode/extension/package.json")
+pack_extension "$OUT/swift-multiplatform-$VERSION.vsix"
+say "Made $OUT/swift-multiplatform-$VERSION.vsix"
