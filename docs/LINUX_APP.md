@@ -74,7 +74,11 @@ glibc, libstdc++, fontconfig, freetype and fonts.
 ## In VS Code
 
 The app's folder has tasks named "Linux: …" under Terminal > Run Task. They use the computer picked with
-`swift-multiplatform linux device`. There is no breakpoint debugging of Linux apps in VS Code yet.
+`swift-multiplatform linux device`.
+
+`swift-multiplatform linux editor` adds the VS Code extension and writes this app's editor settings for Linux; settings that are there stay. While the editor
+follows Linux ("Which Platform's Files Should the Editor Follow?"), the bottom bar has the computer, Run and Debug. Debug opens lldb in a terminal: there is no
+breakpoint debugging of Linux apps in VS Code's own debugger yet.
 
 ## The window
 

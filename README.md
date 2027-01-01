@@ -50,7 +50,7 @@ Xcode itself). `SMP_NO_FALLBACK_REFRESH=1` turns that off.
 | `ios` | Opens the Xcode project |
 | `android new-module camera` | In a package: a Gradle module for its [Kotlin](docs/ANDROID_APP.md#kotlin-of-your-own) |
 | `check` | What this computer has and lacks |
-| `editor` | Adds the VS Code extension |
+| `editor` | Adds the VS Code extension and, in an app, the editor's settings it lacks (on Linux: `linux editor`) |
 | `device` | Picks where the app runs: an Android phone, an iPhone, iPad or Apple TV simulator, this Mac or a Linux computer |
 | `run`, `logs` | Builds and starts the app there; shows what it prints |
 | `test` | Runs the app's tests on this computer, without a phone |
@@ -60,6 +60,10 @@ Xcode itself). `SMP_NO_FALLBACK_REFRESH=1` turns that off.
 
 Open the app's folder and press Cmd-Shift-B to run it on Android. The bottom bar has the phone, Run and Debug; new projects are under File > New File. The
 rest is under Terminal > Run Task.
+
+In an app you cloned, `swift-multiplatform editor` (for Linux: `swift-multiplatform linux editor`) writes `.vscode/settings.json` and `.sourcekit-lsp/config.json`.
+Settings that are there stay; only missing ones are added. `./pack-extension` packs the extension as a `.vsix` in `release/`, to give to somebody without these
+tools; it publishes nothing. Its buttons and new projects still need the `swift-multiplatform` command.
 
 ## Add a library
 
@@ -91,6 +95,7 @@ minimum of iOS and tvOS to 17.4. On Linux it also needs `apt install libmpv-dev`
 
 ```sh
 tests/android-modules-test.sh    # Kotlin modules of packages; needs no SDK and no phone
+tests/editor-test.sh             # the editor commands and settings; needs python3, no VS Code
 ```
 
 ## License

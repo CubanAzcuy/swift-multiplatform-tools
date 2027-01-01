@@ -1,8 +1,8 @@
 {
   "name": "swift-multiplatform",
   "displayName": "Swift Multiplatform",
-  "description": "New apps in Swift for Android, iPhone, Mac and Linux. Pick the phone, run, and debug from the bottom bar.",
-  "version": "2.0.0",
+  "description": "New apps in Swift for Android, iPhone, Mac and Linux. Pick the phone or Linux computer, run, and debug from the bottom bar.",
+  "version": "2.1.0",
   "publisher": "swift-multiplatform",
   "license": "Apache-2.0",
   "engines": {
@@ -38,19 +38,19 @@
       },
       {
         "command": "composeAndroid.pick",
-        "title": "Pick the Phone",
+        "title": "Pick Where It Runs",
         "category": "Swift Multiplatform",
         "icon": "$(device-mobile)"
       },
       {
         "command": "composeAndroid.run",
-        "title": "Run on Android",
+        "title": "Run",
         "category": "Swift Multiplatform",
         "icon": "$(play)"
       },
       {
         "command": "composeAndroid.debug",
-        "title": "Debug on Android",
+        "title": "Debug",
         "category": "Swift Multiplatform",
         "icon": "$(debug-alt)"
       }

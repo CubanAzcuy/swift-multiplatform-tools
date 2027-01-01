@@ -1,4 +1,5 @@
-// Swift Multiplatform in VS Code: new projects and modules, and the phone's name with Run and Debug in the bottom bar.
+// Swift Multiplatform in VS Code: new projects and modules, and where the app runs with Run and Debug in the bottom bar:
+// the phone, or the Linux computer when the editor follows Linux.
 // The work is done by the swift-multiplatform command and the app's own tasks.
 const vscode = require('vscode'), { execFile, spawn } = require('child_process'), fs = require('fs'), path = require('path')
 
@@ -50,41 +51,49 @@ async function editorPlatform() {
 }
 
 let phone
-async function task() { return (await vscode.tasks.fetchTasks()).find(t => t.name === 'Android: run') }
-async function ask(...args) {
-  return new Promise((ok, no) => execFile(command(), ['android', ...args], { timeout: 15000 }, (e, out, err) => e ? no(new Error((err || e.message).replace(/\x1b\[[0-9;]*m/g, '').trim())) : ok(out)))
+const linux = () => vscode.workspace.getConfiguration('swift').get('swiftEnvironmentVariables')?.COMPOSE_PLATFORM === 'linux'
+const platform = () => linux() ? 'linux' : 'android'
+async function task(name) { return (await vscode.tasks.fetchTasks()).find(t => t.name === name) }
+async function ask(platform, ...args) {
+  return new Promise((ok, no) => execFile(command(), [platform, ...args], { timeout: 15000 }, (e, out, err) => e ? no(new Error((err || e.message).replace(/\x1b\[[0-9;]*m/g, '').trim())) : ok(out)))
 }
 async function list() {
-  return (await ask('devices')).split('\n').filter(Boolean).map(l => { const [serial, name, picked] = l.split('\t'); return { serial, name, picked: picked === 'picked' } })
+  const on = platform(), lines = (await ask(on, 'devices')).split('\n').filter(Boolean).map(l => l.split('\t'))
+  if (on === 'android') return lines.map(([serial, name, picked]) => ({ serial, name, how: wireless(serial), picked: picked === 'picked' }))
+  // Hosts for git are no computers to build on.
+  return lines.filter(([host]) => !/(^|\.)(github|gitlab|bitbucket)\./.test(host))
+    .map(([host, how, picked]) => ({ serial: host, name: how === 'local' ? 'This computer' : host, how, picked: picked === 'picked' }))
 }
 const wireless = s => /:\d+$|_adb-tls-connect/.test(s) ? 'Wi-Fi' : s.startsWith('emulator-') ? 'emulator' : 'USB'
+const icon = () => linux() ? '$(vm) ' : '$(device-mobile) '
 let busy = false
 async function refresh() {
   if (busy) return
   busy = true
   try {
     const all = await list(), used = all.find(d => d.picked) || (all.length === 1 ? all[0] : undefined)
-    phone.text = '$(device-mobile) ' + (used ? used.name : all.length ? 'Pick a phone' : 'No phone')
-    phone.tooltip = used ? `The app runs on ${used.name} (${wireless(used.serial)}). Click for another.` : 'Click to pick where the app runs.'
-  } catch (e) { phone.text = '$(device-mobile) No phone'; phone.tooltip = e.message }
+    const what = linux() ? 'computer' : 'phone'
+    phone.text = icon() + (used ? used.name : all.length ? `Pick a ${what}` : `No ${what}`)
+    phone.tooltip = used ? `The app runs on ${used.name} (${used.how}). Click for another.` : 'Click to pick where the app runs.'
+  } catch (e) { phone.text = icon() + (linux() ? 'No computer' : 'No phone'); phone.tooltip = e.message }
   busy = false
 }
 async function pick() {
   try {
     const q = list().then(all => {
-      if (!all.length) vscode.window.showInformationMessage('No phone or emulator is connected. Turn on USB debugging and plug one in.')
-      return all.map(d => ({ label: (d.picked ? '$(check) ' : '$(device-mobile) ') + d.name, description: wireless(d.serial), detail: d.serial, serial: d.serial }))
+      if (!all.length) vscode.window.showInformationMessage(linux() ? 'No Linux computer was found. Add one to your ssh config.' : 'No phone or emulator is connected. Turn on USB debugging and plug one in.')
+      return all.map(d => ({ label: (d.picked ? '$(check) ' : icon()) + d.name, description: d.how, detail: d.serial, serial: d.serial }))
     })
-    const one = await vscode.window.showQuickPick(q, { placeHolder: 'Which phone should the app run on?' })
+    const one = await vscode.window.showQuickPick(q, { placeHolder: linux() ? 'Which computer should the app run on?' : 'Which phone should the app run on?' })
     if (!one) return false
-    await ask('device', one.serial); await refresh(); return true
+    await ask(platform(), 'device', one.serial); await refresh(); return true
   } catch (e) { vscode.window.showErrorMessage(e.message); return false }
 }
 async function run() {
   const all = await list().catch(() => [])
   if (all.length > 1 && !all.some(d => d.picked) && !await pick()) return
-  const t = await task()
-  if (t) await vscode.tasks.executeTask(t); else vscode.window.showErrorMessage('This folder has no "Android: run" task.')
+  const name = linux() ? 'Linux: run' : 'Android: run', t = await task(name)
+  if (t) await vscode.tasks.executeTask(t); else vscode.window.showErrorMessage(`This folder has no "${name}" task.`)
 }
 // Building for the debugger takes a while, and what it says belongs in a window.
 let output
@@ -116,25 +125,31 @@ const provider = {
     } catch (e) { vscode.window.showErrorMessage(e.message) }
   }
 }
-function debug() { vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], debugConfig) }
+function debug() {
+  if (!linux()) return vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], debugConfig)
+  // Linux apps are debugged in lldb itself, in a terminal.
+  const terminal = vscode.window.createTerminal({ name: 'Linux debugger', cwd: root() })
+  terminal.show(); terminal.sendText(`"${command()}" linux debug`)
+}
 exports.activate = context => {
   context.subscriptions.push(vscode.commands.registerCommand('swiftMultiplatform.new', newProject), vscode.commands.registerCommand('swiftMultiplatform.module', newModule),
     vscode.commands.registerCommand('swiftMultiplatform.platform', editorPlatform))
   if (!root() || !fs.existsSync(path.join(root(), 'compose.properties'))) return      // no app is open: only new projects
-  phone = vscode.window.createStatusBarItem('phone', vscode.StatusBarAlignment.Left, 101); phone.name = 'Android phone'; phone.command = 'composeAndroid.pick'
+  phone = vscode.window.createStatusBarItem('phone', vscode.StatusBarAlignment.Left, 101); phone.name = 'Where the app runs'; phone.command = 'composeAndroid.pick'
   phone.text = '$(device-mobile) …'; phone.show()
-  const play = vscode.window.createStatusBarItem('run', vscode.StatusBarAlignment.Left, 100); play.name = 'Android: Run'; play.text = '$(play) Run'; play.tooltip = 'Build and run on this phone (Cmd-Shift-B)'
+  const play = vscode.window.createStatusBarItem('run', vscode.StatusBarAlignment.Left, 100); play.name = 'Run'; play.text = '$(play) Run'; play.tooltip = 'Build and run there'
   play.command = 'composeAndroid.run'; play.show()
-  const bug = vscode.window.createStatusBarItem('debug', vscode.StatusBarAlignment.Left, 99); bug.name = 'Android: Debug'; bug.text = '$(debug-alt) Debug'; bug.tooltip = 'Build, start and attach the debugger'
+  const bug = vscode.window.createStatusBarItem('debug', vscode.StatusBarAlignment.Left, 99); bug.name = 'Debug'; bug.text = '$(debug-alt) Debug'; bug.tooltip = 'Build, start and debug'
   bug.command = 'composeAndroid.debug'; bug.show()
   context.subscriptions.push(bug, vscode.commands.registerCommand('composeAndroid.debug', debug),
     vscode.debug.registerDebugConfigurationProvider('compose-android', provider),
     vscode.debug.registerDebugAdapterDescriptorFactory('compose-android', { createDebugAdapterDescriptor: () => new vscode.DebugAdapterExecutable(adapter) }),
     // lldb-server ends with the session; this makes sure of it, and of the forwarded ports.
-    vscode.debug.onDidTerminateDebugSession(s => { if (s.type === 'compose-android') ask('debug-end').catch(() => {}) }))
+    vscode.debug.onDidTerminateDebugSession(s => { if (s.type === 'compose-android') ask('android', 'debug-end').catch(() => {}) }))
   // Phones come and go; look when it matters.
   const timer = setInterval(() => { if (vscode.window.state.focused) refresh() }, 10000)
   context.subscriptions.push(phone, play, vscode.commands.registerCommand('composeAndroid.pick', pick), vscode.commands.registerCommand('composeAndroid.run', run),
-    vscode.window.onDidChangeWindowState(s => { if (s.focused) refresh() }), vscode.tasks.onDidEndTask(refresh), { dispose: () => clearInterval(timer) })
+    vscode.window.onDidChangeWindowState(s => { if (s.focused) refresh() }),
+    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('swift.swiftEnvironmentVariables')) refresh() }), vscode.tasks.onDidEndTask(refresh), { dispose: () => clearInterval(timer) })
   refresh()
 }
