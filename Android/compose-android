@@ -17,6 +17,7 @@ swift-multiplatform android <command>
   new-module <name>  in a Swift package: a Gradle module for its Kotlin, Android/<name>   (--id <namespace>)
   build              builds the app in this folder
   run                builds it, installs it and starts it
+  test [Class...]    runs the app's tests in tests/screens-android on the phone; pictures that differ come back (--record)
   audit              size, 16 KB pages and Foundation in the app library; what takes the space
   device [serial]    picks the phone to use from now on, when more than one is connected
   devices [--json]   lists them (also: device --json)
@@ -29,6 +30,7 @@ swift-multiplatform android <command>
   clean              deletes this app's build files
 
   --device <serial>  which phone, just this once
+  --record           test: write all golden pictures anew
   --release          the small, fast version you would ship (signed with the debug key)
   --debug            a debuggable apk, for a debugger; much slower, so not for judging speed
 T
@@ -464,6 +466,62 @@ run() {
     if "$ADB" -s "$DEVICE" shell dumpsys window | grep -qE 'mCurrentFocus=.*(Bouncer|NotificationShade)'; then echo "The phone is locked: unlock it to see the app."; fi
   else crash; die "The app stopped right after it started. Above is why."; fi
 }
+# The app's tests run in the test app of the library's TestApp/uitests-android, in a copy of the app's folder in .build:
+# there a few lines after Package.swift's own turn the test target of the tests' folder into the library that app loads.
+# The folder is tests/screens-android, or what "androidTests=" in compose.properties says. GoldenSnapshot.android.swift
+# compares with its __goldens__; host.py brings back what the tests wrote.
+run_tests() {
+  local folder app=$PACKAGE harness dir name
+  folder=$(property androidTests); folder=${folder:-tests/screens-android}; folder=${folder%/}
+  [ -d "$app/$folder" ] || die "No tests here: there is no folder $folder."
+  command -v python3 >/dev/null && command -v rsync >/dev/null || die "Tests need python3 and rsync."
+  export SWIFT_MULTIPLATFORM_MACROS=$MACROS
+  pick_device; library
+  harness=$LIBRARY/TestApp/uitests-android
+  grep -q UITESTS_TESTS "$harness/generate.py" 2>/dev/null || die "This version of Swift Multiplatform cannot run an app's tests on Android: swift package update"
+  dir=$app/.build/android-test; mkdir -p "$dir/platform"
+  rsync -a --delete --exclude /tests --exclude /Generated.swift "$harness/runner/" "$dir/runner/"
+  rsync -a --delete "$harness/xctest/" "$dir/xctest/"
+  rsync -a --delete --exclude build --exclude .gradle --exclude .kotlin --exclude jniLibs --exclude assets --exclude TestBase.java \
+    --exclude local.properties "$harness/platform/android/" "$dir/platform/android/"
+  cp "$harness/generate.py" "$harness/host.py" "$dir/"
+  # The app's folders, but for the native projects and the names the test app takes.
+  for name in "$app"/*/; do
+    name=$(basename "$name")
+    case $name in platform|runner|xctest) ;; *) rsync -a --delete "$app/$name/" "$dir/$name/" ;; esac
+  done
+  [ ! -f "$app/Package.resolved" ] || cp -p "$app/Package.resolved" "$dir/"
+  { cat "$app/Package.swift"; test_manifest "$folder"; } >"$dir/Package.swift"
+  (unset UITESTS_PACKAGES UITESTS_PART; UITESTS_TESTS=$app/$folder UITESTS_ASSETS=$ROOT/assets python3 -I "$dir/generate.py") || die "The tests could not be listed."
+  PACKAGE=$dir; GRADLE=$dir/platform/android; PRODUCT=UiTests; RELEASE=0
+  SWIFT_FLAGS="${SWIFT_FLAGS:-} -Xswiftc -enable-testing"
+  build
+  "$ADB" -s "$DEVICE" shell 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard' >/dev/null
+  say "Tests on $(name "$DEVICE")"
+  UITESTS_TESTS=$app/$folder MC_RECORD_GOLDENS=$RECORD python3 -I "$dir/host.py" "$DEVICE" "${DPI:-480}" "$TARGET" ||
+    die "Tests failed. Pictures that differ are in $folder/__goldens__ (.diff.png). If that is meant: swift-multiplatform android test --record"
+}
+# What run_tests appends to the app's Package.swift. $1: the tests' folder.
+test_manifest() {
+  cat <<T
+
+// Added by swift-multiplatform android test.
+do {
+    guard let tests = package.targets.first(where: { \$0.type == .test && \$0.path == "$1" }) else {
+        fatalError("Package.swift has no .testTarget with path \"$1\" for Android")
+    }
+    let names = ["SwiftMultiplatform", "SwiftMultiplatformRuntime", "SwiftMultiplatformFoundation"]
+    let missing = names.filter { name in !tests.dependencies.contains { "\\(\$0)".contains("\\"\\(name)\\"") } }
+    package.targets.removeAll { \$0.type == .test || \$0.path?.hasPrefix("platform/") == true }
+    package.targets += [
+        .target(name: "XCTest", dependencies: [.product(name: "SwiftMultiplatformFoundation", package: "swift-multiplatform")], path: "xctest"),
+        .target(name: "UiTests", dependencies: tests.dependencies + ["XCTest"] + missing.map { .product(name: \$0, package: "swift-multiplatform") },
+                path: "runner", swiftSettings: (tests.swiftSettings ?? []) + [.unsafeFlags(["-Onone"]), .define("DEBUG")], plugins: tests.plugins),
+    ]
+    package.products = [.library(name: "UiTests", type: .dynamic, targets: ["UiTests"])]
+}
+T
+}
 # Every start of the app, until Ctrl-C.
 follow() {
   local fixed=$DEVICE; pick_device; local pid old=none job=; say "What the app prints. Waiting for it to start."
@@ -496,14 +554,14 @@ new() {
 }
 
 COMMAND=${1:-help}; [ $# -gt 0 ] && shift
-DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; BREAKS=(); JSON=0; FOLLOW=0; TARGET=; NAME=; ID=
+DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; BREAKS=(); JSON=0; FOLLOW=0; RECORD=0; [ "${MC_RECORD_GOLDENS:-}" != 1 ] || RECORD=1; TARGET=; NAME=; ID=
 while [ $# -gt 0 ]; do case $1 in
-  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --break) BREAKS+=("$2"); shift 2 ;; --json) JSON=1; shift ;; --follow) FOLLOW=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
+  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --break) BREAKS+=("$2"); shift 2 ;; --json) JSON=1; shift ;; --follow) FOLLOW=1; shift ;; --record) RECORD=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 [ "$RELEASE$DEBUGGABLE" != 11 ] || die "A release build cannot be debuggable: leave out --release."
 case $COMMAND in
-  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; pick) pick_device; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device" ;; editor) editor ;; new) new ;; new-module) new_module ;; build) find_app; build ;; run) find_app; run ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
+  check) check ;; device) if [ $JSON = 1 ]; then devices; else choose; fi ;; devices) devices ;; pick) pick_device; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device" ;; editor) editor ;; new) new ;; new-module) new_module ;; build) find_app; build ;; run) find_app; run ;; test) find_app; run_tests ;; audit) find_app; audit ;; profile) find_app; profile ;; debug) find_app; debug ;; debug-prep) find_app; debug_prep ;;
   debug-end) find_app; pick_device >&2; debug_stop ;; logs) find_app; logs ;; crash) find_app; crash ;;
   clean) find_app; rm -rf "$PACKAGE/.build" "$GRADLE/app/build" "$GRADLE/build" "$GRADLE/.gradle" "$GRADLE/app/src/main/jniLibs"; say "Cleaned." ;;
   help|-h|--help) usage ;; *) usage; exit 1 ;;

@@ -33,6 +33,31 @@ remembers it; `--device <serial>` uses another one once, `--release` makes the s
 The first build on a computer also builds the `@Composable` compiler plugin, which takes a few minutes. All apps share it.
 Afterwards a change is on the phone in about 15 seconds.
 
+## Tests on the phone
+
+```sh
+swift-multiplatform android test                    every test in tests/screens-android
+swift-multiplatform android test SearchScreenTests  one class, or Class.test
+swift-multiplatform android test --record           writes the golden pictures anew
+```
+
+They are XCTest classes that draw screens with `runComposeUiTest`, and compare them with
+`try t.onRoot().assertAgainstGolden("search")`. The goldens are `tests/screens-android/__goldens__/search.android.png`.
+A golden that is missing is written, and its test fails once. For a screen that differs the command fails, and
+`search.android.actual.png` and `search.android.diff.png` (changes in magenta) are written beside the golden.
+Record and compare on the same kind of phone or emulator, as graphics and screen size change the pictures.
+The tests are made at 480 dpi; `DPI=320` says another density.
+
+`Package.swift` names them in its Android case, with what they use:
+
+```swift
+package.targets.append(.testTarget(name: "AndroidScreenTests", dependencies: ["FeatureSearchImpl", ui, runtime],
+                                   path: "tests/screens-android"))
+```
+
+Another folder: `androidTests=` in `compose.properties`. Tests are found in the files themselves: XCTest's assertions and
+`async` tests work, the rest of XCTest is not there. The app's assets come along, its Android resources and manifest don't.
+
 ## Speed
 
 `build` and `run` make an app that runs at full speed: it is not debuggable, so Android compiles its Kotlin and does not
