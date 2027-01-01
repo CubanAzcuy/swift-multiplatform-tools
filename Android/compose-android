@@ -46,6 +46,9 @@ TOOLS=$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/ 2>/dev/null | head -1 | sed 's#
 ADB=$SDK/platform-tools/adb
 CACHE=$CACHES/compose-android
 MACROS=$CACHE/SwiftMultiplatformMacros
+# Where SwiftPM keeps Swift SDKs: on a Mac the first, on Linux the second, or the third where XDG_CONFIG_HOME is set. Only those that are there.
+SDK_FOLDERS=()
+for d in "$HOME/Library/org.swift.swiftpm/swift-sdks" "$HOME/.swiftpm/swift-sdks" "${XDG_CONFIG_HOME:-$HOME/.config}/swiftpm/swift-sdks"; do [ ! -d "$d" ] || SDK_FOLDERS+=("$d"); done
 if [ -z "${JAVA_HOME:-}" ]; then
   for d in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" /opt/android-studio/jbr ~/android-studio/jbr; do [ -d "$d" ] && export JAVA_HOME=$d && break; done
 fi
@@ -179,7 +182,7 @@ icu_tool() {
 icu_data() {
   local languages archive symbol name key dir tool full shipped
   languages=$(icu_languages); [ "$languages" != all ] || return 0
-  archive=$(find -L ~/Library/org.swift.swiftpm/swift-sdks ~/.swiftpm/swift-sdks -path "*$SWIFT_SDK*swift_static-$TRIPLE/*" -name lib_FoundationICU.a 2>/dev/null | head -1 || true)
+  archive=$(find -L ${SDK_FOLDERS[@]+"${SDK_FOLDERS[@]}"} -path "*$SWIFT_SDK*swift_static-$TRIPLE/*" -name lib_FoundationICU.a 2>/dev/null | head -1 || true)
   [ -n "$archive" ] || return 0
   symbol=$("$TOOLS/bin/llvm-nm" --defined-only "$archive" 2>/dev/null | awk '$3 ~ /^icudt[0-9]+_dat$/ {name = $3} END {print name}')
   [ -n "$symbol" ] || { say "ICU's data is not where it was in this Swift SDK, so all of it goes in."; return 0; }
@@ -229,8 +232,7 @@ build() {
   # Swift's own libraries go into the app's the same way: --static-swift-stdlib would also reach the macros of the app's
   # packages, which run on this computer and don't link with it.
   local static
-  static=$(ls -d "$HOME/Library/org.swift.swiftpm/swift-sdks/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" \
-    "$HOME/.swiftpm/swift-sdks/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" 2>/dev/null | head -1 || true)
+  static=$(for d in ${SDK_FOLDERS[@]+"${SDK_FOLDERS[@]}"}; do ls -d "$d/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" 2>/dev/null; done | head -1 || true)
   [ -n "$static" ] || die "Swift's static libraries for $ABI are not in the Swift SDK $SWIFT_SDK."
   choose_foundation android "$TRIPLE-unknown-linux-android$MIN_SDK" "$PRODUCT" --sdk "$TOOLS/sysroot" --resource-dir "$static"
   macros; gradle_modules
