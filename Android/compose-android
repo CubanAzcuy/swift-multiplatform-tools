@@ -41,7 +41,8 @@ if [ -z "$SDK" ]; then for d in ~/Library/Android/sdk ~/Android/Sdk; do [ -d "$d
 export ANDROID_HOME=$SDK
 NDK=${ANDROID_NDK_HOME:-}
 [ -n "$NDK" ] || NDK=$(ls -d "$SDK"/ndk/*/ 2>/dev/null | sort -V | tail -1 | sed 's#/$##' || true)
-export ANDROID_NDK_HOME=$NDK
+# Both names: Swift takes ANDROID_NDK_ROOT where it is set, so the two must say the same.
+export ANDROID_NDK_HOME=$NDK ANDROID_NDK_ROOT=$NDK
 TOOLS=$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/ 2>/dev/null | head -1 | sed 's#/$##' || true)
 ADB=$SDK/platform-tools/adb
 CACHE=$CACHES/compose-android
