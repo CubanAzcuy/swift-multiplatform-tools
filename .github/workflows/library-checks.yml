@@ -5,6 +5,10 @@ name: Library checks
 on:
   workflow_call:
     inputs:
+      lint:
+        description: The shared lint, format and repo checks (lint/check.sh)
+        type: boolean
+        default: false
       headers:
         description: Every source file has a license header or is listed in .github/original-files.txt
         type: boolean
@@ -46,6 +50,34 @@ permissions:
   contents: read
 
 jobs:
+  # The same as a developer runs: lint/check.sh. It gets SwiftLint with its checksum, and Swift with its signature checked.
+  lint:
+    name: Lint
+    if: inputs.lint
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repo
+          # Format is checked on the files changed against the base, which needs the history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: CubanAzcuy/swift-multiplatform-tools
+          path: swift-multiplatform-tools
+          persist-credentials: false
+      - run: swift-multiplatform-tools/Linux/get-swift.sh
+      - name: Check
+        working-directory: repo
+        env:
+          # The base of a pull request, or what main was before a push.
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then export LINT_BASE=$BEFORE; fi
+          ../swift-multiplatform-tools/lint/check.sh
+
   headers:
     name: License headers
     if: inputs.headers

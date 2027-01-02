@@ -98,6 +98,18 @@ tests/android-modules-test.sh    # Kotlin modules of packages; needs no SDK and 
 tests/editor-test.sh             # the editor commands and settings; needs python3, no VS Code
 ```
 
+## Checks for all our repositories
+
+`lint/` holds the lint and format settings of every repository, the check that runs them, and the Compose UI skill. In any repository
+cloned beside this one:
+
+```sh
+../swift-multiplatform-tools/lint/check.sh          # SwiftLint, Compose lint, format of changed files, headers, secrets
+../swift-multiplatform-tools/lint/check.sh --sync   # copy the shared files there again, after changing them here
+```
+
+CI runs the same through the `lint` input of `.github/workflows/library-checks.yml`. Here it is `lint/check.sh`.
+
 ## License
 
 [Apache License 2.0](LICENSE).

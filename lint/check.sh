@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# The checks of every repo of ours, the same on a developer's machine and in CI. Run it from anywhere inside the repo:
+#
+#   ../swift-multiplatform-tools/lint/check.sh          all checks
+#   ../swift-multiplatform-tools/lint/check.sh --all    ... and print every warning, not only their count
+#   ../swift-multiplatform-tools/lint/check.sh --sync   copy the shared files into this repo
+#
+# It fails only for what was clean when it came: SwiftLint rules in error-rules.txt, Compose lint errors, format in files that
+# were formatted (or are new), license headers where a repo has them, and secrets or agent files. It changes no source.
+# LINT_BASE: what "changed" is measured against (default origin/main).
+set -euo pipefail
+
+swiftlint_version=0.65.1
+# Compose lint lives in swift-multiplatform. A repo that has no copy gets this one.
+composelint_commit=a6dd5a3c962076c5a401519b93924e1a8bf7230e
+composelint_sha256=16e4349dc4e3145b54acfe920ce14d27272887f0ccabb5e523b5986e011fecb0
+
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(git rev-parse --show-toplevel)"
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/swift-multiplatform-lint
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+shared=".swiftlint.yml .swift-format .editorconfig"
+skill=.claude/skills/compose-ui/SKILL.md
+compose_files() { git grep -lE '@Composable|^import SwiftMultiplatform(Runtime)?$' -- '*.swift' || true; }
+
+show_all=0
+for arg in "$@"; do
+    case $arg in
+        --all) show_all=1 ;;
+        --sync)
+            for f in $shared; do cp "$here/$f" "$f"; done
+            if [ -n "$(compose_files)" ] || [ -f "$skill" ]; then mkdir -p "$(dirname "$skill")"; cp "$here/compose-ui/SKILL.md" "$skill"; fi
+            exit 0 ;;
+        *) echo "usage: check.sh [--all | --sync]" >&2; exit 2 ;;
+    esac
+done
+
+failed=""
+fail() { failed="$failed $1"; }
+section() { printf '\n== %s\n' "$1"; }
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-64; }
+# download URL SHA256 FILE
+download() {
+    curl -fsSL --retry 3 -o "$3.part" "$1"
+    [ "$(sha256 "$3.part")" = "$2" ] || { echo "Checksum of $1 is wrong." >&2; exit 1; }
+    mv "$3.part" "$3"
+}
+
+# --- the shared files are the shared ones
+section "Shared files"
+bad=0
+for f in $shared; do
+    cmp -s "$here/$f" "$f" || { echo "error: $f differs from swift-multiplatform-tools/lint/$f, or is missing"; bad=1; }
+done
+if [ -f "$skill" ]; then
+    cmp -s "$here/compose-ui/SKILL.md" "$skill" || { echo "error: $skill differs from swift-multiplatform-tools/lint/compose-ui/SKILL.md"; bad=1; }
+elif [ -n "$(git grep -l '@Composable' -- '*.swift' || true)" ]; then
+    echo "error: this repo has Compose code and no $skill"; bad=1
+fi
+if [ $bad = 0 ]; then echo "ok"; else echo "check.sh --sync copies them."; fail shared-files; fi
+
+# --- SwiftLint
+section "SwiftLint $swiftlint_version"
+if command -v swiftlint >/dev/null && [ "$(swiftlint version)" = $swiftlint_version ]; then
+    swiftlint=$(command -v swiftlint)
+else
+    case "$(uname -s)-$(uname -m)" in
+        Darwin-*) name=portable_swiftlint sum=c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0 ;;
+        Linux-x86_64) name=swiftlint_linux_amd64 sum=caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d ;;
+        Linux-aarch64) name=swiftlint_linux_arm64 sum=9ffa52f478e6d8eb485d37d14715ffac90abc81c58f3370d598bf75be05605f8 ;;
+        *) echo "No SwiftLint for $(uname -s) $(uname -m)." >&2; exit 1 ;;
+    esac
+    dir=$cache/swiftlint-$swiftlint_version
+    if [ ! -x "$dir/swiftlint" ]; then
+        mkdir -p "$dir"
+        download "https://github.com/realm/SwiftLint/releases/download/$swiftlint_version/$name.zip" $sum "$dir/$name.zip"
+        unzip -oq "$dir/$name.zip" -d "$dir"
+        chmod +x "$dir/swiftlint"
+    fi
+    swiftlint=$dir/swiftlint
+fi
+# On Linux it loads SourceKit from the Swift toolchain.
+if [ "$(uname -s)" = Linux ] && [ -z "${LINUX_SOURCEKIT_LIB_PATH:-}" ]; then
+    resources=$(swiftc -print-target-info | sed -n 's/.*"runtimeResourcePath": *"\([^"]*\)".*/\1/p')
+    export LINUX_SOURCEKIT_LIB_PATH=${resources%/swift}
+fi
+
+if [ -n "$(git ls-files -- '*.swift')" ]; then
+    only=()
+    while IFS= read -r rule; do
+        case $rule in "" | "#"*) ;; *) only+=(--only-rule "$rule") ;; esac
+    done <"$here/error-rules.txt"
+    lint() { git ls-files -z -- '*.swift' | xargs -0 "$swiftlint" lint --config "$here/.swiftlint.yml" --quiet --force-exclude "$@"; }
+    if lint --strict "${only[@]}" >"$tmp/errors" 2>"$tmp/err"; then
+        echo "no errors"
+    else
+        cat "$tmp/errors" "$tmp/err"; fail swiftlint
+    fi
+    lint --lenient >"$tmp/warnings" 2>"$tmp/err" || { cat "$tmp/err"; fail swiftlint; }
+    echo "warnings: $(grep -c ': warning: ' "$tmp/warnings" || true)"
+    if [ $show_all = 1 ]; then
+        cat "$tmp/warnings"
+    else
+        sed -n 's/.*: warning: .* (\([a-z_]*\))$/\1/p' "$tmp/warnings" | sort | uniq -c | sort -rn | head -8
+    fi
+fi
+
+# --- Compose lint
+section "Compose lint"
+compose_files >"$tmp/compose"
+if [ ! -s "$tmp/compose" ]; then
+    echo "no Compose code"
+else
+    composelint=Tools/ComposeLint.swift
+    if [ ! -f $composelint ]; then
+        composelint=$cache/ComposeLint-$composelint_commit.swift
+        if [ ! -f "$composelint" ]; then
+            mkdir -p "$cache"
+            download "https://raw.githubusercontent.com/CubanAzcuy/swift-multiplatform/$composelint_commit/Tools/ComposeLint.swift" $composelint_sha256 "$composelint"
+        fi
+    fi
+    files=()
+    while IFS= read -r f; do files+=("$f"); done <"$tmp/compose"
+    status=0
+    swift "$composelint" "${files[@]}" >"$tmp/composelint" 2>"$tmp/err" || status=$?
+    if [ $show_all = 1 ]; then cat "$tmp/composelint"; else grep ': error: ' "$tmp/composelint" || true; fi
+    echo "warnings: $(grep -c ': warning: ' "$tmp/composelint" || true)"
+    [ $status = 0 ] || { cat "$tmp/err"; fail compose-lint; }
+fi
+
+# --- format, of the files changed against the base
+section "swift format (changed files)"
+base=${LINT_BASE:-origin/main}
+if ! mb=$(git merge-base "$base" HEAD 2>/dev/null); then
+    echo "not checked: $base is not in this clone"
+else
+    { git diff --name-status -M --diff-filter=AMR "$mb" -- '*.swift'
+      git ls-files --others --exclude-standard -- '*.swift' | sed 's/^/A	/'; } >"$tmp/changed"
+    checked=0 old=0 bad=0
+    format() { swift format lint --strict --configuration "$here/.swift-format" "$@"; }
+    while IFS=$'\t' read -r status from to; do
+        file=${to:-$from}
+        checked=$((checked + 1))
+        format "$file" >"$tmp/format" 2>&1 && continue
+        # A file that was not formatted before the change only warns.
+        if [ "${status:0:1}" != A ] && ! git show "$mb:$from" | format - >/dev/null 2>&1; then
+            old=$((old + 1))
+            [ $show_all = 0 ] || cat "$tmp/format"
+        else
+            cat "$tmp/format"; bad=1
+        fi
+    done <"$tmp/changed"
+    echo "$checked changed, $old of them not formatted before either (warning)"
+    [ $bad = 0 ] || { echo "Fix with: swift format --in-place --configuration .swift-format FILE"; fail format; }
+fi
+
+# --- license headers
+section "License headers"
+list=.github/original-files.txt
+if [ -f Tools/CheckLicenseHeaders.swift ]; then
+    swift Tools/CheckLicenseHeaders.swift || fail headers
+else
+    missing=() bad=0
+    while IFS= read -r f; do
+        case $(head -c 1600 "$f") in *"SPDX-License-Identifier: Apache-2.0"* | *"Licensed under the Apache License"*) continue ;; esac
+        ! grep -qxF "$f" "$list" 2>/dev/null || continue
+        missing+=("$f")
+    done < <(git ls-files -- 'Sources/*.swift' 'Sources/*.kt' 'Android/*.kt' 'Android/*.java' 'android/*.kt' 'android/*.java')
+    # Enforced where the repo says it keeps headers: it has the list, or switches the CI job on.
+    if [ -f $list ] || grep -qE '^ *headers: true' .github/workflows/checks.yml 2>/dev/null; then
+        for f in ${missing[@]+"${missing[@]}"}; do echo "error: no license header: $f (a translated file needs its header; our own goes in $list)"; bad=1; done
+        while IFS= read -r f; do
+            case $f in "" | "#"*) ;; *) [ -f "$f" ] || { echo "error: $list names a file that is not there: $f"; bad=1; } ;; esac
+        done < <(cat $list 2>/dev/null)
+        if [ $bad = 0 ]; then echo "ok"; else fail headers; fi
+    else
+        echo "warnings: ${#missing[@]} source files without a header (this repo does not require them)"
+        [ $show_all = 0 ] || for f in ${missing[@]+"${missing[@]}"}; do echo "  $f"; done
+    fi
+fi
+
+# --- no secrets, no agents' working files
+section "Secrets and agent files"
+bad=0
+if git grep -nIE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50}|sk-ant-[A-Za-z0-9_-]{20}|xox[baprs]-[0-9A-Za-z-]{20}|AIza[0-9A-Za-z_-]{35}' >"$tmp/secrets"; then
+    # Where, not what: the log of a public repo must not repeat it.
+    cut -d: -f1,2 "$tmp/secrets" | sed 's/^/error: looks like a secret: /'; bad=1
+fi
+if git ls-files | grep -E '(^|/)(\.env|\.env\.local|\.netrc|id_(rsa|ed25519|ecdsa)|[^/]*\.(p12|pfx|jks|keystore|mobileprovision|p8|pem))$' >"$tmp/keys"; then
+    sed 's/^/error: a key or credential file: /' "$tmp/keys"; bad=1
+fi
+if git ls-files | grep -E '(^|/)((CLAUDE|AGENTS|PLAN|HANDOFF|TODO|NOTES)[^/]*\.md$|\.claude/)' | grep -vxF "$skill" >"$tmp/agents"; then
+    sed "s/^/error: an agent's or planning file: /" "$tmp/agents"; bad=1
+fi
+if [ $bad = 0 ]; then echo "ok"; else fail secrets; fi
+
+section "Result"
+if [ -n "$failed" ]; then echo "failed:$failed"; exit 1; fi
+echo "passed"

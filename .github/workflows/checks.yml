@@ -14,6 +14,11 @@ concurrency:
 
 # The builds with these tools are checked by swift-multiplatform; here is what runs without an SDK.
 jobs:
+  checks:
+    uses: ./.github/workflows/library-checks.yml
+    with:
+      lint: true
+
   scripts:
     name: Scripts
     runs-on: ubuntu-26.04
@@ -22,5 +27,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: for f in setup swift-multiplatform compose-common.sh Android/*.sh Android/compose-android Linux/*; do bash -n "$f"; done
+      - run: for f in setup swift-multiplatform compose-common.sh Android/*.sh Android/compose-android Linux/* lint/check.sh; do bash -n "$f"; done
       - run: tests/android-modules-test.sh
