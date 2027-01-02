@@ -11,7 +11,7 @@
 # Google's it changes whitespace only. Build and test after it: a correction is not checked by the compiler here.
 #
 # It fails only for what was clean when it came: SwiftLint rules in error-rules.txt, Compose lint errors, format in files that
-# were formatted (or are new), license headers where a repo has them, and secrets or agent files. It changes no source.
+# were formatted (new files too, once the repo is reformatted), license headers where a repo has them, and secrets or agent files. It changes no source.
 # LINT_BASE: what "changed" is measured against (default origin/main).
 set -euo pipefail
 
@@ -54,18 +54,17 @@ get_swiftlint() {
             *) echo "No SwiftLint for $(uname -s) $(uname -m)." >&2; exit 1 ;;
         esac
         dir=$cache/swiftlint-$swiftlint_version
-        if [ ! -x "$dir/swiftlint" ]; then
+        # Linux takes the static build: the other one needs libraries that not every distribution has (libxml2.so.2). It has
+        # no SourceKit, so it skips the custom rules and statement_position: warnings only, and Compose lint covers the former.
+        binary=swiftlint
+        [ "$(uname -s)" != Linux ] || binary=swiftlint-static
+        if [ ! -x "$dir/$binary" ]; then
             mkdir -p "$dir"
             download "https://github.com/realm/SwiftLint/releases/download/$swiftlint_version/$name.zip" $sum "$dir/$name.zip"
             unzip -oq "$dir/$name.zip" -d "$dir"
-            chmod +x "$dir/swiftlint"
+            chmod +x "$dir/$binary"
         fi
-        swiftlint=$dir/swiftlint
-    fi
-    # On Linux it loads SourceKit from the Swift toolchain.
-    if [ "$(uname -s)" = Linux ] && [ -z "${LINUX_SOURCEKIT_LIB_PATH:-}" ]; then
-        resources=$(swiftc -print-target-info | sed -n 's/.*"runtimeResourcePath": *"\([^"]*\)".*/\1/p')
-        export LINUX_SOURCEKIT_LIB_PATH=${resources%/swift}
+        swiftlint=$dir/$binary
     fi
 }
 
@@ -180,7 +179,9 @@ if [ $bad = 0 ]; then echo "ok"; else echo "check.sh --sync copies them."; fail 
 section "SwiftLint $swiftlint_version"
 get_swiftlint
 
-if [ -n "$(git ls-files -- '*.swift')" ]; then
+if ! "$swiftlint" version >/dev/null 2>"$tmp/err"; then
+    cat "$tmp/err"; echo "error: SwiftLint did not run: no count"; fail swiftlint
+elif [ -n "$(git ls-files -- '*.swift')" ]; then
     only=()
     while IFS= read -r rule; do
         case $rule in "" | "#"*) ;; *) only+=(--only-rule "$rule") ;; esac
@@ -191,12 +192,15 @@ if [ -n "$(git ls-files -- '*.swift')" ]; then
     else
         cat "$tmp/errors" "$tmp/err"; fail swiftlint
     fi
-    lint --lenient >"$tmp/warnings" 2>"$tmp/err" || { cat "$tmp/err"; fail swiftlint; }
-    echo "warnings: $(grep -c ': warning: ' "$tmp/warnings" || true)"
-    if [ $show_all = 1 ]; then
-        cat "$tmp/warnings"
+    if lint --lenient >"$tmp/warnings" 2>"$tmp/err"; then
+        echo "warnings: $(grep -c ': warning: ' "$tmp/warnings" || true)"
+        if [ $show_all = 1 ]; then
+            cat "$tmp/warnings"
+        else
+            sed -n 's/.*: warning: .* (\([a-z_]*\))$/\1/p' "$tmp/warnings" | sort | uniq -c | sort -rn | head -8
+        fi
     else
-        sed -n 's/.*: warning: .* (\([a-z_]*\))$/\1/p' "$tmp/warnings" | sort | uniq -c | sort -rn | head -8
+        cat "$tmp/err"; echo "error: SwiftLint did not run: no count"; fail swiftlint
     fi
 fi
 
@@ -208,8 +212,12 @@ if [ ! -s "$tmp/compose" ]; then
 else
     run_compose_lint
     if [ $show_all = 1 ]; then cat "$tmp/composelint"; else grep ': error: ' "$tmp/composelint" || true; fi
-    echo "warnings: $(grep -c ': warning: ' "$tmp/composelint" || true)"
-    [ $status = 0 ] || { cat "$tmp/err"; fail compose-lint; }
+    if [ $status != 0 ] && ! grep -q ': error: ' "$tmp/composelint"; then
+        cat "$tmp/err"; echo "error: Compose lint did not run: no count"; fail compose-lint
+    else
+        echo "warnings: $(grep -c ': warning: ' "$tmp/composelint" || true)"
+        [ $status = 0 ] || { cat "$tmp/err"; fail compose-lint; }
+    fi
 fi
 
 # --- format, of the files changed against the base
@@ -218,7 +226,10 @@ if ! mb=$(git merge-base "$base" HEAD 2>/dev/null); then
     echo "not checked: $base is not in this clone"
 else
     changed_files >"$tmp/changed"
-    checked=0 old=0 bad=0
+    checked=0 old=0 new=0 bad=0
+    # A new file that is not formatted only warns until the repo has had its reformat commit, which this file names.
+    strict=0
+    [ ! -f .git-blame-ignore-revs ] || strict=1
     format() { swift format lint --strict --configuration "$config" "$@"; }
     while IFS=$'\t' read -r status from to; do
         file=${to:-$from}
@@ -228,14 +239,17 @@ else
         ! translated "$file" || config=$here/swift-format-translated.json
         format "$file" >"$tmp/format" 2>&1 && continue
         # A file that was not formatted before the change only warns.
-        if [ "${status:0:1}" != A ] && ! git show "$mb:$from" | format - >/dev/null 2>&1; then
+        if [ "${status:0:1}" = A ] && [ $strict = 0 ]; then
+            new=$((new + 1))
+            [ $show_all = 0 ] || cat "$tmp/format"
+        elif [ "${status:0:1}" != A ] && ! git show "$mb:$from" | format - >/dev/null 2>&1; then
             old=$((old + 1))
             [ $show_all = 0 ] || cat "$tmp/format"
         else
             cat "$tmp/format"; bad=1
         fi
     done <"$tmp/changed"
-    echo "$checked changed, $old of them not formatted before either (warning)"
+    echo "$checked changed; warnings: $new new and not formatted, $old not formatted before either"
     [ $bad = 0 ] || { echo "Fix with: check.sh fix"; fail format; }
 fi
 
