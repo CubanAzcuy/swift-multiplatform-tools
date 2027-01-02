@@ -30,6 +30,8 @@ swift-multiplatform android <command>
   clean              deletes this app's build files
 
   --device <serial>  which phone, just this once
+  --abi <list>       the processors to build for: arm64-v8a, armeabi-v7a (32-bit, many TVs), x86_64, or several
+                     with commas. Without it: the phone's; for build, "androidAbis=" in compose.properties first
   --record           test: write all golden pictures anew
   --release          the small, fast version you would ship (signed with the debug key)
   --debug            a debuggable apk, for a debugger; much slower, so not for judging speed
@@ -133,10 +135,35 @@ choose() {
   DEVICE=$(echo "$all" | sed -n "${answer}p"); [ "$answer" -gt 0 ] && [ -n "$DEVICE" ] || die "There is no number $answer."
   mkdir -p "$CACHE"; echo "$DEVICE $(hardware "$DEVICE")" >"$CACHE/device"; say "From now on: $(name "$DEVICE")"
 }
-abi() {   # the phone's processor, or the usual one
-  ABI=arm64-v8a
-  [ -z "$DEVICE" ] || ABI=$("$ADB" -s "$DEVICE" shell getprop ro.product.cpu.abi | tr -d '\r')
-  case $ABI in arm64-v8a) TRIPLE=aarch64 ;; x86_64) TRIPLE=x86_64 ;; *) die "This phone's processor ($ABI) is not supported; 64-bit phones are." ;; esac
+# The names one processor goes by. TRIPLE: Swift's. CLANG_ARCH, SYSLIB: clang's and the NDK's folder. TOOL_ARCH: lldb-server
+# and simpleperf's.
+abi_use() {
+  ABI=$1
+  case $ABI in
+    arm64-v8a) TRIPLE=aarch64 CLANG_ARCH=aarch64 SYSLIB=aarch64-linux-android CLANG_ENV=android TOOL_ARCH=aarch64 PERF_ARCH=arm64 ;;
+    x86_64) TRIPLE=x86_64 CLANG_ARCH=x86_64 SYSLIB=x86_64-linux-android CLANG_ENV=android TOOL_ARCH=x86_64 PERF_ARCH=x86_64 ;;
+    armeabi-v7a) TRIPLE=armv7 CLANG_ARCH=armv7a SYSLIB=arm-linux-androideabi CLANG_ENV=androideabi TOOL_ARCH=arm PERF_ARCH=arm ;;
+    *) die "This processor ($ABI) is not supported: arm64-v8a, armeabi-v7a or x86_64." ;;
+  esac
+}
+# What the phone runs best: a 64-bit one where it has one. Many TVs have a 32-bit system on a 64-bit processor.
+device_abi() {
+  local list a; list=$("$ADB" -s "$DEVICE" shell getprop ro.product.cpu.abilist </dev/null | tr -d '\r' | tr ',' ' ')
+  for a in $list; do case $a in arm64-v8a|x86_64) echo "$a"; return ;; esac; done
+  for a in $list; do [ "$a" != armeabi-v7a ] || { echo "$a"; return; }; done
+  die "This phone's processor ($list) is not supported."
+}
+# Sets ABIS, what to build, and the names of the one that runs on the phone. --abi says it; else, for build,
+# "androidAbis=" in compose.properties; else the phone's, or the usual one.
+abi() {
+  local phone= set=$ABI_OPTION a
+  [ -z "$DEVICE" ] || phone=$(device_abi)
+  [ -n "$set" ] || [ "$COMMAND" != build ] || set=$(property androidAbis)
+  ABIS=$(echo "${set:-${phone:-arm64-v8a}}" | tr ',' ' ')
+  for a in $ABIS; do abi_use "$a"; done
+  set=${ABIS%% *}
+  for a in $ABIS; do [ "$a" != "$phone" ] || set=$a; done
+  abi_use "$set"
 }
 # The @Composable compiler plugin, built once per computer (and again when it or Swift changes): it takes minutes.
 macros() {
@@ -206,7 +233,7 @@ icu_data() {
     fi
     printf '.section .rodata.composeicu,"a",%%progbits\n.globl %s\n.hidden %s\n.type %s,%%object\n.p2align 4\n%s:\n.incbin "%s"\n.size %s, .-%s\n' \
       "__wrap_$symbol" "__wrap_$symbol" "__wrap_$symbol" "__wrap_$symbol" "$dir/$name.dat" "__wrap_$symbol" "__wrap_$symbol" >"$dir/data.s"
-    "$TOOLS/bin/clang" --target="$TRIPLE-linux-android$MIN_SDK" -c "$dir/data.s" -o "$dir/new.o"
+    "$TOOLS/bin/clang" --target="$CLANG_ARCH-linux-$CLANG_ENV$MIN_SDK" -c "$dir/data.s" -o "$dir/new.o"
     rm "$dir/$name.dat"; mv "$dir/new.o" "$dir/icu.o"
   fi
   say "ICU data, if the app has Foundation: $languages (compose.properties)"
@@ -225,20 +252,16 @@ dependency_flags() {
   done < <(packages_with_android)
 }
 json_strings() { local a sep=; for a; do a=${a//\\/\\\\}; printf '%s"%s"' "$sep" "${a//\"/\\\"}"; sep=,; done; }
-build() {
-  refresh_fallback
-  # Also before the packages are asked for: with it set the library does without swift-syntax.
-  export SWIFT_MULTIPLATFORM_MACROS=$MACROS
-  abi
+# The app's library for $ABI, with its names, in .build/symbols/$ABI.
+swift_library() {
   # Swift's own libraries go into the app's the same way: --static-swift-stdlib would also reach the macros of the app's
   # packages, which run on this computer and don't link with it.
-  local static
+  local static so log=$PACKAGE/.build/compose-android.log
   static=$(for d in ${SDK_FOLDERS[@]+"${SDK_FOLDERS[@]}"}; do ls -d "$d/$SWIFT_SDK.artifactbundle"/*/swift-resources/usr/lib/swift_static-"$TRIPLE" 2>/dev/null; done | head -1 || true)
   [ -n "$static" ] || die "Swift's static libraries for $ABI are not in the Swift SDK $SWIFT_SDK."
   choose_foundation android "$TRIPLE-unknown-linux-android$MIN_SDK" "$PRODUCT" --sdk "$TOOLS/sysroot" --resource-dir "$static"
   macros; gradle_modules
-  local jni=$GRADLE/app/src/main/jniLibs so log=$PACKAGE/.build/compose-android.log
-  mkdir -p "$PACKAGE/.build" "$jni/$ABI"; say "Swift ($ABI)"
+  say "Swift ($ABI)"
   # Exclusivity checks and the regex module are left out: together 1.5 MB, and speed in every property access.
   local flags=(--product "$PRODUCT" -c release --swift-sdk "$SWIFT_SDK" --triple "$TRIPLE-unknown-linux-android$MIN_SDK"
     -Xswiftc -enforce-exclusivity=unchecked -Xswiftc -disable-implicit-string-processing-module-import
@@ -265,9 +288,22 @@ build() {
   # Not grep -q: it leaves at the first match, llvm-nm then fails on the closed pipe, and with pipefail so does the whole line.
   "$TOOLS/bin/llvm-nm" -D --defined-only "$so" | grep Java_dev_swiftmultiplatform >/dev/null || die "Android could not call into lib$PRODUCT.so: nothing in it is public."
   mkdir -p "$PACKAGE/.build/symbols/$ABI"; cp "$so" "$PACKAGE/.build/symbols/$ABI/libComposeApp.so"
-  find "$jni" -name '*.so' -delete
-  "$TOOLS/bin/llvm-strip" --strip-all -o "$jni/$ABI/libComposeApp.so" "$so"
-  "$TOOLS/bin/llvm-strip" --strip-unneeded -o "$jni/$ABI/libc++_shared.so" "$TOOLS/sysroot/usr/lib/$TRIPLE-linux-android/libc++_shared.so"
+}
+build() {
+  refresh_fallback
+  # Also before the packages are asked for: with it set the library does without swift-syntax.
+  export SWIFT_MULTIPLATFORM_MACROS=$MACROS
+  abi
+  local run=$ABI a jni=$GRADLE/app/src/main/jniLibs log=$PACKAGE/.build/compose-android.log
+  mkdir -p "$PACKAGE/.build"
+  for a in $ABIS; do abi_use "$a"; swift_library; done
+  find "$jni" -name '*.so' -delete 2>/dev/null || true
+  for a in $ABIS; do
+    abi_use "$a"; mkdir -p "$jni/$ABI"
+    "$TOOLS/bin/llvm-strip" --strip-all -o "$jni/$ABI/libComposeApp.so" "$PACKAGE/.build/symbols/$ABI/libComposeApp.so"
+    "$TOOLS/bin/llvm-strip" --strip-unneeded -o "$jni/$ABI/libc++_shared.so" "$TOOLS/sysroot/usr/lib/$SYSLIB/libc++_shared.so"
+  done
+  abi_use "$run"
   say "Android app"
   local kind=debug; [ "$RELEASE" = 1 ] && kind=release
   local g=gradle; [ -x "$GRADLE/gradlew" ] && g=./gradlew
@@ -275,7 +311,7 @@ build() {
   # Packed anew each time: updating the old file leaves holes in it as big as the library.
   rm -f "$GRADLE/app/build/outputs/apk/$kind"/*.apk
   speed; local debuggable=false; [ "$DEBUGGABLE" = 0 ] || debuggable=true
-  if ! (cd "$GRADLE" && $g -q -I "$CACHE/speed.gradle" -PcomposeDebuggable=$debuggable $task) >"$log.gradle" 2>&1; then
+  if ! (cd "$GRADLE" && $g -q -I "$CACHE/speed.gradle" -PcomposeDebuggable=$debuggable -PcomposeAbis="$(echo $ABIS | tr ' ' ',')" $task) >"$log.gradle" 2>&1; then
     grep -E '^e: |^ERROR|error:|^> |went wrong' "$log.gradle" | head -30 || tail -30 "$log.gradle"; die "The Android build failed. Everything it said: $log.gradle"
   fi
   # app-release-unsigned.apk when the app's build file names no key.
@@ -290,15 +326,31 @@ speed() {
   cat >"$CACHE/speed.gradle" <<'T'
 gradle.beforeProject { p ->
     p.plugins.withId('com.android.application') {
-        p.androidComponents.finalizeDsl { android -> android.buildTypes.getByName('debug').debuggable = p.findProperty('composeDebuggable') == 'true' }
+        p.androidComponents.finalizeDsl { android ->
+            android.buildTypes.getByName('debug').debuggable = p.findProperty('composeDebuggable') == 'true'
+            // Only the processors the app's library was built for: other libraries bring more, and a phone
+            // that picks one of those finds no app library.
+            def abis = p.findProperty('composeAbis')
+            if (abis && !android.splits.abi.enable) {
+                android.defaultConfig.ndk.abiFilters.clear()
+                android.defaultConfig.ndk.abiFilters.addAll(abis.split(',') as List)
+            }
+        }
     }
 }
 T
 }
 # What the app library weighs and holds. With "quiet" only what is wrong is said.
 audit() {
-  local quiet=${1:-} jni=$GRADLE/app/src/main/jniLibs so abi whole bytes f odd= found= bad=0 names=$PACKAGE/.build/audit.nm
-  so=$(ls "$jni"/*/libComposeApp.so 2>/dev/null | head -1 || true); [ -n "$so" ] || die "Nothing is built yet: swift-multiplatform android build first."
+  local so any=0 bad=0
+  for so in "$GRADLE"/app/src/main/jniLibs/*/libComposeApp.so; do
+    [ -f "$so" ] || continue; any=1; audit_library "${1:-}" "$so" || bad=1
+  done
+  [ $any = 1 ] || die "Nothing is built yet: swift-multiplatform android build first."
+  return $bad
+}
+audit_library() {
+  local quiet=$1 so=$2 abi whole bytes f odd= found= bad=0 names=$PACKAGE/.build/audit.nm
   abi=$(basename "$(dirname "$so")"); whole=$PACKAGE/.build/symbols/$abi/libComposeApp.so
   [ -f "$whole" ] || die "The library with its names is gone ($whole). Build again."
   warn() { printf '\033[33mWarning: %s\033[0m\n' "$*"; bad=1; }
@@ -306,7 +358,7 @@ audit() {
   bytes=$(($(wc -c <"$so")))
   if [ $bytes -gt $((20 * 1024 * 1024)) ]; then warn "libComposeApp.so is $(mb $bytes), over the 20 MB it should stay under."
   else fine "Size        $(mb $bytes) of 20 MB ($abi)"; fi
-  for f in "$jni/$abi"/*.so; do
+  for f in "$(dirname "$so")"/*.so; do
     "$TOOLS/bin/llvm-readelf" -lW "$f" | awk '$1=="LOAD" && $NF!="0x4000" && $NF!="0x10000"{bad=1} END{exit bad}' || odd="$odd $(basename "$f")"
   done
   if [ -n "$odd" ]; then warn "not aligned for 16 KB pages:$odd"; else fine "Pages       aligned for 16 KB"; fi
@@ -331,18 +383,20 @@ install() {
   [ "$DEBUGGABLE" = 1 ] || "$ADB" -s "$DEVICE" shell cmd package compile -m speed -f "$APP_ID" </dev/null >/dev/null || true
 }
 profile() {
-  local seconds=${TARGET:-10} sp=$NDK/simpleperf arch=arm64 pid out=$PACKAGE/.build/profile remote=/data/local/tmp/compose-perf
+  local seconds=${TARGET:-10} sp=$NDK/simpleperf stacks=fp pid out=$PACKAGE/.build/profile remote=/data/local/tmp/compose-perf
   case $seconds in *[!0-9]*) die "How many seconds? swift-multiplatform android profile 10" ;; esac
   command -v python3 >/dev/null || die "The report needs python3."
   local demangle; demangle=$(tool swift-demangle)
-  pick_device; abi; [ "$ABI" = arm64-v8a ] || arch=x86_64
+  pick_device; abi
+  # 32-bit ARM code keeps no chain of frames to walk.
+  [ "$ABI" != armeabi-v7a ] || stacks=dwarf
   pid=$("$ADB" -s "$DEVICE" shell pidof "$APP_ID" | tr -d '\r' || true); [ -n "$pid" ] || die "The app is not running. swift-multiplatform android run, then profile."
   [ -d "$PACKAGE/.build/symbols/$ABI" ] || die "Build the app first: the names are taken from that build."
   mkdir -p "$out"; rm -f "$out/perf.data" "$out/report.html" "$out/summary.txt"
-  "$ADB" -s "$DEVICE" push "$sp/bin/android/$arch/simpleperf" $remote >/dev/null
+  "$ADB" -s "$DEVICE" push "$sp/bin/android/$PERF_ARCH/simpleperf" $remote >/dev/null
   "$ADB" -s "$DEVICE" shell "chmod 755 $remote; setprop security.perf_harden 0"
   say "Recording $seconds seconds. Use the app now."
-  "$ADB" -s "$DEVICE" shell "$remote record --app $APP_ID -e cpu-clock:u -f 4000 --call-graph fp --duration $seconds -o $remote.data" >"$out/record.log" 2>&1 ||
+  "$ADB" -s "$DEVICE" shell "$remote record --app $APP_ID -e cpu-clock:u -f 4000 --call-graph $stacks --duration $seconds -o $remote.data" >"$out/record.log" 2>&1 ||
     { tail -5 "$out/record.log"; die "Recording failed. The app must be profileable: build it with swift-multiplatform android run."; }
   "$ADB" -s "$DEVICE" pull $remote.data "$out/perf.data" >/dev/null; "$ADB" -s "$DEVICE" shell "rm -f $remote $remote.data"
   say "Report"
@@ -390,7 +444,7 @@ debug_start() {
   local session=$$-$RANDOM; echo $session >"$dir/session"
   # Also when something below fails, or on Ctrl-C.
   trap 'exit 130' INT TERM HUP; trap debug_stop EXIT
-  server=$(ls "$TOOLS"/lib/clang/*/lib/linux/$TRIPLE/lldb-server 2>/dev/null | head -1); [ -n "$server" ] || die "The NDK has no lldb-server for $ABI."
+  server=$(ls "$TOOLS"/lib/clang/*/lib/linux/$TOOL_ARCH/lldb-server 2>/dev/null | head -1); [ -n "$server" ] || die "The NDK has no lldb-server for $ABI."
   "$ADB" -s "$DEVICE" push "$server" /data/local/tmp/compose-lldb-server >/dev/null
   # The app's own user has to run it, from the app's own folder.
   "$ADB" -s "$DEVICE" shell "cat /data/local/tmp/compose-lldb-server | run-as $APP_ID sh -c 'mkdir -p lldb && cat >lldb/lldb-server && chmod 700 lldb/lldb-server'; rm /data/local/tmp/compose-lldb-server"
@@ -537,8 +591,10 @@ logs() {
   "$ADB" -s "$DEVICE" logcat -v tag --pid="$pid" Swift:V AndroidRuntime:E libc:F '*:S'
 }
 crash() {
-  pick_device; local a; a=$("$ADB" -s "$DEVICE" shell getprop ro.product.cpu.abi | tr -d '\r')
-  local out; out=$("$ADB" -s "$DEVICE" logcat -d -b crash | "$NDK/ndk-stack" -sym "$PACKAGE/.build/symbols/$a" 2>/dev/null || true)
+  pick_device; local a out trace; a=$(device_abi); trace=$("$ADB" -s "$DEVICE" logcat -d -b crash)
+  # A 32-bit app on a 64-bit phone: the crash says so.
+  case $(echo "$trace" | grep -oE "ABI: '[a-z0-9_]+'" | tail -1) in *"'arm'") a=armeabi-v7a ;; esac
+  out=$(echo "$trace" | "$NDK/ndk-stack" -sym "$PACKAGE/.build/symbols/$a" 2>/dev/null || true)
   [ -n "$out" ] || out=$("$ADB" -s "$DEVICE" logcat -d -b crash -v tag | sed "s#^E/AndroidRuntime: ##" | head -25)
   [ -n "$out" ] && echo "$out" | "$(command -v swift-demangle || echo cat)" | head -60 || say "No crash found."
 }
@@ -547,9 +603,9 @@ new() {
 }
 
 COMMAND=${1:-help}; [ $# -gt 0 ] && shift
-DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; BREAKS=(); JSON=0; FOLLOW=0; RECORD=0; [ "${MC_RECORD_GOLDENS:-}" != 1 ] || RECORD=1; TARGET=; NAME=; ID=
+DEVICE=${ANDROID_SERIAL:-}; RELEASE=0; DEBUGGABLE=0; BREAKS=(); JSON=0; FOLLOW=0; RECORD=0; [ "${MC_RECORD_GOLDENS:-}" != 1 ] || RECORD=1; TARGET=; NAME=; ID=; ABI_OPTION=
 while [ $# -gt 0 ]; do case $1 in
-  --device) DEVICE=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --break) BREAKS+=("$2"); shift 2 ;; --json) JSON=1; shift ;; --follow) FOLLOW=1; shift ;; --record) RECORD=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
+  --device) DEVICE=$2; shift 2 ;; --abi) ABI_OPTION=$2; shift 2 ;; --release) RELEASE=1; shift ;; --debug) DEBUGGABLE=1; shift ;; --break) BREAKS+=("$2"); shift 2 ;; --json) JSON=1; shift ;; --follow) FOLLOW=1; shift ;; --record) RECORD=1; shift ;; --name) NAME=$2; shift 2 ;; --id) ID=$2; shift 2 ;;
   -*) die "Unknown option $1" ;; *) TARGET=$1; shift ;;
 esac; done
 [ "$RELEASE$DEBUGGABLE" != 11 ] || die "A release build cannot be debuggable: leave out --release."

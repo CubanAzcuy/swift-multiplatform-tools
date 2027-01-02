@@ -145,7 +145,20 @@ public func composeMain() { ComposeApp.setContent { App() } }
 It must be `public`, or Android doesn't find it. `ComposeActivity` shows the content full screen. To put it inside other Android
 views, use `ComposeView(context)` in a layout. One `ComposeView` at a time for now.
 
+## 32-bit TVs
+
+Many Android TVs run a 32-bit system only (`armeabi-v7a`). `run`, `test` and `debug` build for whatever the connected device
+runs, so on such a TV there is nothing to do. For a release that has both, say so in `compose.properties`:
+
+```
+androidAbis=arm64-v8a,armeabi-v7a
+```
+
+`build --release` then puts one library per processor into the APK, and Gradle's `bundleRelease` run after it takes the same
+ones into an AAB. Each processor is a Swift build of its own. `--abi armeabi-v7a` builds only that, once, also to try the
+32-bit version on a phone that runs 32-bit apps (then `profile`, `debug` need the same `--abi`).
+
 ## What it needs
 
-Swift 6.4.4 with its Android SDK, Android Studio (for the SDK and Java) and an NDK. Phones and televisions from Android 9, 64-bit.
+Swift 6.4.4 with its Android SDK, Android Studio (for the SDK and Java) and an NDK. Phones and televisions from Android 9, 64-bit or 32-bit (see [32-bit TVs](#32-bit-tvs)).
 A Mac is what this was tried on; Linux should work the same but hasn't been tried.
