@@ -110,6 +110,10 @@ cloned beside this one:
 ../swift-multiplatform-tools/lint/check.sh --sync   # copy the shared files there again, after changing them here
 ```
 
+`fix` also puts each `.call()` of a chain of two or more on its own line and gives a composable's `modifier` its `= .empty`
+default (`lint/fix.swift`). Compose lint errors that were there when a rule arrived are listed in the repo's
+`.composelint-baseline`; remove a line when you fix it, and add none.
+
 CI runs the same through the `lint` input of `.github/workflows/library-checks.yml`. Here it is `lint/check.sh`.
 
 ## License

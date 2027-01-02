@@ -17,8 +17,8 @@ set -euo pipefail
 
 swiftlint_version=0.65.1
 # Compose lint lives in swift-multiplatform. A repo that has no copy gets this one.
-composelint_commit=a6dd5a3c962076c5a401519b93924e1a8bf7230e
-composelint_sha256=16e4349dc4e3145b54acfe920ce14d27272887f0ccabb5e523b5986e011fecb0
+composelint_commit=cd60ce3003578e1f26435a65fdfe4ff14c54af36
+composelint_sha256=410452f290a87f8db1f6ac4711a25e9206608f0c8a06b197094309739fa5ad72
 
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$(git rev-parse --show-toplevel)"
@@ -28,7 +28,8 @@ trap 'rm -rf "$tmp"' EXIT
 
 shared=".swiftlint.yml .swift-format .editorconfig"
 skill=.claude/skills/compose-ui/SKILL.md
-compose_files() { git grep -lE '@Composable|^import SwiftMultiplatform(Runtime)?$' -- '*.swift' || true; }
+# The lint's own fixtures are wrong on purpose.
+compose_files() { git grep --untracked -lE '@Composable|^import SwiftMultiplatform(Runtime)?$' -- '*.swift' ':!Tools/ComposeLintTests' || true; }
 
 show_all=0 command=check rule=""
 for arg in "$@"; do
@@ -80,8 +81,11 @@ run_compose_lint() {
     fi
     files=()
     while IFS= read -r f; do files+=("$f"); done <"$tmp/compose"
+    # What was there when a rule arrived is listed in the repo, and only what is new is reported.
+    options=()
+    [ ! -f .composelint-baseline ] || options=(--baseline .composelint-baseline)
     status=0
-    swift "$composelint" "${files[@]}" >"$tmp/composelint" 2>"$tmp/err" || status=$?
+    swift "$composelint" ${options[@]+"${options[@]}"} "${files[@]}" >"$tmp/composelint" 2>"$tmp/err" || status=$?
 }
 
 base=${LINT_BASE:-origin/main}
@@ -132,9 +136,15 @@ if [ $command = fix ]; then
         if left_alone "$f"; then skipped=$((skipped + 1)); elif translated "$f"; then google+=("$f"); else ours+=("$f"); fi
     done <"$tmp/scope"
     if [ ${#ours[@]} -gt 0 ]; then
+        # First what changes the code's shape, then the linter and the formatter over the result.
+        printf '%s\n' "${ours[@]}" >"$tmp/compose"
+        run_compose_lint
+        swift "$here/fix.swift" defaults "$tmp/composelint"
+        swift "$here/fix.swift" chains "${ours[@]}"
         get_swiftlint
         printf '%s\0' "${ours[@]}" | xargs -0 "$swiftlint" lint --fix --config "$here/.swiftlint.yml" --quiet >/dev/null
         printf '%s\0' "${ours[@]}" | xargs -0 swift format format --in-place --configuration "$here/.swift-format"
+        swift "$here/fix.swift" join "${ours[@]}"
     fi
     kept=0
     for f in ${google[@]+"${google[@]}"}; do
@@ -220,6 +230,21 @@ else
     fi
 fi
 
+# --- one .call() per line: a warning, which check.sh fix puts right
+section "Chains of calls"
+ours=()
+while IFS= read -r f; do
+    [ ! -f "$f" ] || left_alone "$f" || translated "$f" || ours+=("$f")
+done < <(git ls-files -co --exclude-standard -- '*.swift')
+if [ ${#ours[@]} = 0 ]; then
+    echo "warnings: 0"
+elif swift "$here/fix.swift" chains --check "${ours[@]}" >"$tmp/chains" 2>"$tmp/err"; then
+    echo "warnings: $(grep -c 'warning:' "$tmp/chains" || true)"
+    [ $show_all = 0 ] || cat "$tmp/chains"
+else
+    cat "$tmp/err"; echo "error: the chain check did not run: no count"; fail chains
+fi
+
 # --- format, of the files changed against the base
 section "swift format (changed files)"
 if ! mb=$(git merge-base "$base" HEAD 2>/dev/null); then
@@ -230,7 +255,13 @@ else
     # A new file that is not formatted only warns until the repo has had its reformat commit, which this file names.
     strict=0
     [ ! -f .git-blame-ignore-revs ] || strict=1
-    format() { swift format lint --strict --configuration "$config" "$@"; }
+    # Formatted: swift format has nothing to say, or the file is what check.sh fix makes of it.
+    format() {
+        swift format lint --strict --configuration "$config" "$1" && return
+        swift format format --configuration "$config" "$1" >"$tmp/again.swift"
+        swift "$here/fix.swift" join "$tmp/again.swift"
+        cmp -s "$1" "$tmp/again.swift"
+    }
     while IFS=$'\t' read -r status from to; do
         file=${to:-$from}
         ! left_alone "$file" || continue
@@ -242,7 +273,7 @@ else
         if [ "${status:0:1}" = A ] && [ $strict = 0 ]; then
             new=$((new + 1))
             [ $show_all = 0 ] || cat "$tmp/format"
-        elif [ "${status:0:1}" != A ] && ! git show "$mb:$from" | format - >/dev/null 2>&1; then
+        elif [ "${status:0:1}" != A ] && git show "$mb:$from" >"$tmp/before.swift" && ! format "$tmp/before.swift" >/dev/null 2>&1; then
             old=$((old + 1))
             [ $show_all = 0 ] || cat "$tmp/format"
         else
