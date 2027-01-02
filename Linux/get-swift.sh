@@ -15,7 +15,7 @@ curl -fL --retry 3 -o "$to/$tar.sig" "$url.sig"
 GNUPGHOME=$(mktemp -d "$to/gpg.XXXXXX"); export GNUPGHOME
 # swift.org's keys (www.swift.org/keys/all-keys.asc) are kept beside this script: fetching them failed some runs. A release signed
 # with a newer key fails the check below until the file is fetched again.
-gpg --quiet --import "$(dirname "$0")/swift-keys.asc"
+gpg --quiet --import "$(dirname "$0")/../keys/swift-keys.asc"
 gpg --verify "$to/$tar.sig" "$to/$tar"
 tar -xzf "$to/$tar" -C "$to"
 rm "$to/$tar"
