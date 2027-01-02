@@ -105,6 +105,8 @@ cloned beside this one:
 
 ```sh
 ../swift-multiplatform-tools/lint/check.sh          # SwiftLint, Compose lint, format of changed files, headers, secrets
+../swift-multiplatform-tools/lint/check.sh fix      # format and correct the changed files (fix --all: every file)
+../swift-multiplatform-tools/lint/check.sh explain  # each Compose finding with why and how to fix it
 ../swift-multiplatform-tools/lint/check.sh --sync   # copy the shared files there again, after changing them here
 ```
 

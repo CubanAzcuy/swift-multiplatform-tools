@@ -34,7 +34,6 @@ no_space_in_method_call
 notification_center_detachment
 ns_number_init_as_function_reference
 nsobject_prefer_isequal
-opening_brace
 prefer_type_checking
 private_unit_test
 protocol_property_accessors_order

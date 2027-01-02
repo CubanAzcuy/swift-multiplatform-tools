@@ -4,6 +4,11 @@
 #   ../swift-multiplatform-tools/lint/check.sh          all checks
 #   ../swift-multiplatform-tools/lint/check.sh --all    ... and print every warning, not only their count
 #   ../swift-multiplatform-tools/lint/check.sh --sync   copy the shared files into this repo
+#   ../swift-multiplatform-tools/lint/check.sh fix      format and correct the changed files; fix --all: every file
+#   ../swift-multiplatform-tools/lint/check.sh explain  each Compose lint finding with why and how; explain Rule: that rule
+#
+# fix leaves generated files alone, and what .github/no-format.txt lists (one shell pattern a line). In files translated from
+# Google's it changes whitespace only. Build and test after it: a correction is not checked by the compiler here.
 #
 # It fails only for what was clean when it came: SwiftLint rules in error-rules.txt, Compose lint errors, format in files that
 # were formatted (or are new), license headers where a repo has them, and secrets or agent files. It changes no source.
@@ -25,17 +30,126 @@ shared=".swiftlint.yml .swift-format .editorconfig"
 skill=.claude/skills/compose-ui/SKILL.md
 compose_files() { git grep -lE '@Composable|^import SwiftMultiplatform(Runtime)?$' -- '*.swift' || true; }
 
-show_all=0
+show_all=0 command=check rule=""
 for arg in "$@"; do
     case $arg in
         --all) show_all=1 ;;
+        fix | explain) command=$arg ;;
         --sync)
             for f in $shared; do cp "$here/$f" "$f"; done
             if [ -n "$(compose_files)" ] || [ -f "$skill" ]; then mkdir -p "$(dirname "$skill")"; cp "$here/compose-ui/SKILL.md" "$skill"; fi
             exit 0 ;;
-        *) echo "usage: check.sh [--all | --sync]" >&2; exit 2 ;;
+        *) [ $command = explain ] || { echo "usage: check.sh [--all | --sync | fix [--all] | explain [Rule]]" >&2; exit 2; }; rule=$arg ;;
     esac
 done
+
+get_swiftlint() {
+    if command -v swiftlint >/dev/null && [ "$(swiftlint version)" = $swiftlint_version ]; then
+        swiftlint=$(command -v swiftlint)
+    else
+        case "$(uname -s)-$(uname -m)" in
+            Darwin-*) name=portable_swiftlint sum=c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0 ;;
+            Linux-x86_64) name=swiftlint_linux_amd64 sum=caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d ;;
+            Linux-aarch64) name=swiftlint_linux_arm64 sum=9ffa52f478e6d8eb485d37d14715ffac90abc81c58f3370d598bf75be05605f8 ;;
+            *) echo "No SwiftLint for $(uname -s) $(uname -m)." >&2; exit 1 ;;
+        esac
+        dir=$cache/swiftlint-$swiftlint_version
+        if [ ! -x "$dir/swiftlint" ]; then
+            mkdir -p "$dir"
+            download "https://github.com/realm/SwiftLint/releases/download/$swiftlint_version/$name.zip" $sum "$dir/$name.zip"
+            unzip -oq "$dir/$name.zip" -d "$dir"
+            chmod +x "$dir/swiftlint"
+        fi
+        swiftlint=$dir/swiftlint
+    fi
+    # On Linux it loads SourceKit from the Swift toolchain.
+    if [ "$(uname -s)" = Linux ] && [ -z "${LINUX_SOURCEKIT_LIB_PATH:-}" ]; then
+        resources=$(swiftc -print-target-info | sed -n 's/.*"runtimeResourcePath": *"\([^"]*\)".*/\1/p')
+        export LINUX_SOURCEKIT_LIB_PATH=${resources%/swift}
+    fi
+}
+
+# Leaves the findings in $tmp/composelint and the exit status in $status.
+run_compose_lint() {
+    composelint=Tools/ComposeLint.swift
+    if [ ! -f $composelint ]; then
+        composelint=$cache/ComposeLint-$composelint_commit.swift
+        if [ ! -f "$composelint" ]; then
+            mkdir -p "$cache"
+            download "https://raw.githubusercontent.com/CubanAzcuy/swift-multiplatform/$composelint_commit/Tools/ComposeLint.swift" $composelint_sha256 "$composelint"
+        fi
+    fi
+    files=()
+    while IFS= read -r f; do files+=("$f"); done <"$tmp/compose"
+    status=0
+    swift "$composelint" "${files[@]}" >"$tmp/composelint" 2>"$tmp/err" || status=$?
+}
+
+base=${LINT_BASE:-origin/main}
+# "status<tab>path" or "R<n><tab>old<tab>new" of the Swift files changed against $mb, and the new ones.
+changed_files() {
+    git diff --name-status -M --diff-filter=AMR "$mb" -- '*.swift'
+    git ls-files --others --exclude-standard -- '*.swift' | sed 's/^/A	/'
+}
+
+# Never formatted: generated files, the linter's own wrong-on-purpose fixtures, and what the repo lists.
+left_alone() {
+    case $1 in *.generated.swift | Tools/ComposeLintTests/*) return 0 ;; esac
+    if [ -f .github/no-format.txt ]; then
+        while IFS= read -r pattern; do
+            case $pattern in "" | "#"*) continue ;; esac
+            # shellcheck disable=SC2254
+            case $1 in $pattern) return 0 ;; esac
+        done <.github/no-format.txt
+    fi
+    head -n 20 "$1" | grep -qE '^//.*(GENERATED|@generated|[Dd]o not edit)'
+}
+translated() { head -c 1600 "$1" | grep -q 'Android Open Source Project'; }
+
+if [ $command = explain ]; then
+    explain() { awk -v r="## $1" '$0 == r {on=1; print; next} /^## / {on=0} on' "$here/compose-explain.md"; }
+    if [ -n "$rule" ]; then explain "$rule"; exit 0; fi
+    compose_files >"$tmp/compose"
+    [ -s "$tmp/compose" ] || { echo "no Compose code"; exit 0; }
+    run_compose_lint
+    [ -s "$tmp/composelint" ] || { cat "$tmp/err"; exit "$status"; }
+    sed -n 's/.*: [a-z]*: \[\([A-Za-z]*\)\].*/\1/p' "$tmp/composelint" | sort -u >"$tmp/rules"
+    while IFS= read -r r; do
+        echo; explain "$r"; grep -F "[$r]" "$tmp/composelint" | sed 's/: \[[A-Za-z]*\] / /'
+    done <"$tmp/rules"
+    exit 0
+fi
+
+if [ $command = fix ]; then
+    if [ $show_all = 1 ]; then
+        git ls-files -- '*.swift' >"$tmp/scope"
+    else
+        mb=$(git merge-base "$base" HEAD) || { echo "$base is not in this clone: fetch it, set LINT_BASE, or use fix --all" >&2; exit 1; }
+        changed_files | awk -F'\t' '{print $NF}' >"$tmp/scope"
+    fi
+    ours=() google=() skipped=0
+    while IFS= read -r f; do
+        [ -f "$f" ] || continue
+        if left_alone "$f"; then skipped=$((skipped + 1)); elif translated "$f"; then google+=("$f"); else ours+=("$f"); fi
+    done <"$tmp/scope"
+    if [ ${#ours[@]} -gt 0 ]; then
+        get_swiftlint
+        printf '%s\0' "${ours[@]}" | xargs -0 "$swiftlint" lint --fix --config "$here/.swiftlint.yml" --quiet >/dev/null
+        printf '%s\0' "${ours[@]}" | xargs -0 swift format format --in-place --configuration "$here/.swift-format"
+    fi
+    kept=0
+    for f in ${google[@]+"${google[@]}"}; do
+        swift format format --configuration "$here/swift-format-translated.json" "$f" >"$tmp/formatted"
+        if [ "$(tr -d '[:space:]' <"$f" | cksum)" = "$(tr -d '[:space:]' <"$tmp/formatted" | cksum)" ]; then
+            cat "$tmp/formatted" >"$f"
+        else
+            kept=$((kept + 1)); echo "left as it is (formatting would change more than whitespace): $f"
+        fi
+    done
+    echo "fixed ${#ours[@]} of our files and ${#google[@]} translated ones (whitespace only, $kept of them left); $skipped left alone"
+    echo "Now build, test, and run check.sh. What is left needs a person: check.sh --all lists it, check.sh explain says how."
+    exit 0
+fi
 
 failed=""
 fail() { failed="$failed $1"; }
@@ -64,29 +178,7 @@ if [ $bad = 0 ]; then echo "ok"; else echo "check.sh --sync copies them."; fail 
 
 # --- SwiftLint
 section "SwiftLint $swiftlint_version"
-if command -v swiftlint >/dev/null && [ "$(swiftlint version)" = $swiftlint_version ]; then
-    swiftlint=$(command -v swiftlint)
-else
-    case "$(uname -s)-$(uname -m)" in
-        Darwin-*) name=portable_swiftlint sum=c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0 ;;
-        Linux-x86_64) name=swiftlint_linux_amd64 sum=caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d ;;
-        Linux-aarch64) name=swiftlint_linux_arm64 sum=9ffa52f478e6d8eb485d37d14715ffac90abc81c58f3370d598bf75be05605f8 ;;
-        *) echo "No SwiftLint for $(uname -s) $(uname -m)." >&2; exit 1 ;;
-    esac
-    dir=$cache/swiftlint-$swiftlint_version
-    if [ ! -x "$dir/swiftlint" ]; then
-        mkdir -p "$dir"
-        download "https://github.com/realm/SwiftLint/releases/download/$swiftlint_version/$name.zip" $sum "$dir/$name.zip"
-        unzip -oq "$dir/$name.zip" -d "$dir"
-        chmod +x "$dir/swiftlint"
-    fi
-    swiftlint=$dir/swiftlint
-fi
-# On Linux it loads SourceKit from the Swift toolchain.
-if [ "$(uname -s)" = Linux ] && [ -z "${LINUX_SOURCEKIT_LIB_PATH:-}" ]; then
-    resources=$(swiftc -print-target-info | sed -n 's/.*"runtimeResourcePath": *"\([^"]*\)".*/\1/p')
-    export LINUX_SOURCEKIT_LIB_PATH=${resources%/swift}
-fi
+get_swiftlint
 
 if [ -n "$(git ls-files -- '*.swift')" ]; then
     only=()
@@ -114,18 +206,7 @@ compose_files >"$tmp/compose"
 if [ ! -s "$tmp/compose" ]; then
     echo "no Compose code"
 else
-    composelint=Tools/ComposeLint.swift
-    if [ ! -f $composelint ]; then
-        composelint=$cache/ComposeLint-$composelint_commit.swift
-        if [ ! -f "$composelint" ]; then
-            mkdir -p "$cache"
-            download "https://raw.githubusercontent.com/CubanAzcuy/swift-multiplatform/$composelint_commit/Tools/ComposeLint.swift" $composelint_sha256 "$composelint"
-        fi
-    fi
-    files=()
-    while IFS= read -r f; do files+=("$f"); done <"$tmp/compose"
-    status=0
-    swift "$composelint" "${files[@]}" >"$tmp/composelint" 2>"$tmp/err" || status=$?
+    run_compose_lint
     if [ $show_all = 1 ]; then cat "$tmp/composelint"; else grep ': error: ' "$tmp/composelint" || true; fi
     echo "warnings: $(grep -c ': warning: ' "$tmp/composelint" || true)"
     [ $status = 0 ] || { cat "$tmp/err"; fail compose-lint; }
@@ -133,17 +214,18 @@ fi
 
 # --- format, of the files changed against the base
 section "swift format (changed files)"
-base=${LINT_BASE:-origin/main}
 if ! mb=$(git merge-base "$base" HEAD 2>/dev/null); then
     echo "not checked: $base is not in this clone"
 else
-    { git diff --name-status -M --diff-filter=AMR "$mb" -- '*.swift'
-      git ls-files --others --exclude-standard -- '*.swift' | sed 's/^/A	/'; } >"$tmp/changed"
+    changed_files >"$tmp/changed"
     checked=0 old=0 bad=0
-    format() { swift format lint --strict --configuration "$here/.swift-format" "$@"; }
+    format() { swift format lint --strict --configuration "$config" "$@"; }
     while IFS=$'\t' read -r status from to; do
         file=${to:-$from}
+        ! left_alone "$file" || continue
         checked=$((checked + 1))
+        config=$here/.swift-format
+        ! translated "$file" || config=$here/swift-format-translated.json
         format "$file" >"$tmp/format" 2>&1 && continue
         # A file that was not formatted before the change only warns.
         if [ "${status:0:1}" != A ] && ! git show "$mb:$from" | format - >/dev/null 2>&1; then
@@ -154,7 +236,7 @@ else
         fi
     done <"$tmp/changed"
     echo "$checked changed, $old of them not formatted before either (warning)"
-    [ $bad = 0 ] || { echo "Fix with: swift format --in-place --configuration .swift-format FILE"; fail format; }
+    [ $bad = 0 ] || { echo "Fix with: check.sh fix"; fail format; }
 fi
 
 # --- license headers
