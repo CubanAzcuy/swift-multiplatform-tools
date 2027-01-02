@@ -154,7 +154,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = __NAME__;
+				INFOPLIST_KEY_CFBundleDisplayName = "__NAME__";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "__NAME__ connects to your Bluetooth devices.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "__NAME__ uses the camera to take pictures and films you ask for.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "__NAME__ uses your location also in the background.";
@@ -250,7 +250,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = __NAME__;
+				INFOPLIST_KEY_CFBundleDisplayName = "__NAME__";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "__NAME__ connects to your Bluetooth devices.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "__NAME__ uses the camera to take pictures and films you ask for.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "__NAME__ uses your location also in the background.";
