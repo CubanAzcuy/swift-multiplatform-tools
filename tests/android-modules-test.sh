@@ -80,4 +80,8 @@ expect "template: settings applies the modules" 1 "$(grep -cF 'file("../../.buil
 expect "template: the app depends on them" 1 "$(grep -cF 'rootProject.file("../../.build/android-modules-app.gradle.kts")' "$P/app/build.gradle.kts")"
 expect "template: no lines of its own" 0 "$(cat "$P/settings.gradle.kts" "$P/app/build.gradle.kts" | grep -cE 'android-modules\.txt|childProjects' || true)"
 
+# A name with a space: every value of the Xcode project that holds it has to be in quotes.
+"$TOOLS_REPO/swift-multiplatform" new "$T/spaced" --name 'My "Best" App' >/dev/null
+expect "template: the Xcode project quotes the name" 2 "$(grep -cF 'INFOPLIST_KEY_CFBundleDisplayName = "My \"Best\" App";' "$T/spaced/platform/ios/spaced.xcodeproj/project.pbxproj")"
+
 [ $failed = 0 ] && echo "All passed." || { echo "Some failed."; exit 1; }
